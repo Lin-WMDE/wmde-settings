@@ -143,8 +143,6 @@ impl SettingsApp {
             PageCommands::Time => self.pages.page_id::<time::Page>(),
             #[cfg(feature = "page-input")]
             PageCommands::Touchpad => self.pages.page_id::<input::touchpad::Page>(),
-            #[cfg(feature = "pop-os")]
-            PageCommands::OsUpdates => self.pages.page_id::<system::os_updates::Page>(),
             #[cfg(feature = "page-users")]
             PageCommands::Users => self.pages.page_id::<system::users::Page>(),
             #[cfg(feature = "page-networking")]
@@ -779,13 +777,6 @@ impl cosmic::Application for SettingsApp {
 
                 crate::pages::Message::StartupApps(message) => {
                     if let Some(page) = self.pages.page_mut::<applications::startup_apps::Page>() {
-                        return page.update(message).map(Into::into);
-                    }
-                }
-
-                #[cfg(feature = "pop-os")]
-                crate::pages::Message::Updates(message) => {
-                    if let Some(page) = self.pages.page_mut::<system::os_updates::Page>() {
                         return page.update(message).map(Into::into);
                     }
                 }

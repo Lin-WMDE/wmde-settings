@@ -756,7 +756,6 @@ disable-while-typing = Disable while typing
 
 input-devices = Input devices
 
-
 primary-button = Primary button
     .desc = Sets the order of physical buttons
     .left = Left
@@ -1092,7 +1091,6 @@ default-apps = Default Applications
     .text-editor = Text Editor
     .not-installed = Not installed
 
-
 ## Applications: Startup applications
 
 startup-apps = Startup applications
@@ -1249,26 +1247,3 @@ hide-details = Hide details
 
 display-refresh-rate-hz = { $rate } Hz
 bluetooth-passkey-progress = { $entered } / 6 keys entered
-
-## System: Updates
-
-frequency-daily = Daily
-frequency-weekly = Weekly
-frequency-monthly = Monthly
-time-am = AM
-time-friday = Friday
-time-hour = Hour
-time-minute = Minute
-time-monday = Monday
-time-pm = PM
-time-saturday = Saturday
-time-sunday = Sunday
-time-thursday = Thursday
-time-tuesday = Tuesday
-time-wednesday = Wednesday
-time-weekdays = Weekdays
-
-system-and-app-updates = System & application updates
-    .schedule = Automatic update schedule
-    .automatic-toggle = Enable automatic updates
-    .notifications-toggle = Update notifications

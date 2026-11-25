@@ -63,7 +63,6 @@ itoa = "1.0.19"
 libcosmic.workspace = true
 iced_winit.workspace = true
 locale1-zbus = { git = "https://github.com/pop-os/dbus-settings-bindings", optional = true }
-pop-system-updater-zbus = { git = "https://github.com/pop-os/system-updater", optional = true }
 wmde-hardware = { path = "../pages/hardware" }
 mime-apps = { package = "cosmic-mime-apps", git = "https://github.com/pop-os/cosmic-mime-apps", features = [
     "tokio",
@@ -157,8 +156,6 @@ linux = [
     "xdg-portal",
     "wayland",
 ]
-
-pop-os = ["dep:pop-system-updater-zbus"]
 
 # Pages
 page-accessibility = [

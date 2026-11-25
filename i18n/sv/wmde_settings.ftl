@@ -403,7 +403,6 @@ identity = Identitet
 
 ## Nätverksanslutningar: Beskrivningar
 
-
 ## Virtuellt privat nätverk (VPN)
 
 add-vpn = Lägg till VPN
@@ -1010,22 +1009,3 @@ icons-theme = Ikontema
 toolkit-theming = Anpassa temat för gränssnittet
 decoration-preference = Använd systemfönstertitel när det är möjligt
     .desc = Program kan använda deras egna fönstertitlar i vissa fall
-frequency-daily = Dagligen
-frequency-weekly = Veckovis
-frequency-monthly = Månadsvis
-time-am = fm
-time-friday = Fredag
-time-hour = Timma
-time-minute = Minut
-time-monday = Måndag
-time-pm = em
-time-saturday = Lördag
-time-sunday = Söndag
-time-thursday = Torsdag
-time-tuesday = Tisdag
-time-wednesday = Onsdag
-system-and-app-updates = System- & programuppdateringar
-    .schedule = Schema för automatiska uppdateringar
-    .automatic-toggle = Aktivera automatiska uppdateringar
-    .notifications-toggle = Uppdateringsaviseringar
-time-weekdays = Veckodagar

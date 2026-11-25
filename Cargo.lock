@@ -5665,19 +5665,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pop-system-updater-zbus"
-version = "0.1.0"
-source = "git+https://github.com/pop-os/system-updater#35f3f96b80954f170998811f45772de8bdcfe33e"
-dependencies = [
- "ron",
- "serde",
- "serde_repr",
- "tokio",
- "tracing",
- "zbus 6.5.0",
-]
-
-[[package]]
 name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8756,7 +8743,6 @@ dependencies = [
  "nmrs",
  "notify 9.0.0",
  "num-traits",
- "pop-system-updater-zbus",
  "pwhash",
  "regex",
  "ron",
