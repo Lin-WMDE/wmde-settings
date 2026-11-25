@@ -199,14 +199,15 @@ impl Page {
             Message::Launch { exec, .. } => {
                 // Detached on purpose: the program the applet ships owns its own window,
                 // and Settings has no business waiting on it.
+                let executable =
+                    cosmic_launch::CustomExecutable::new(self.applet.id.to_string(), exec);
                 return cosmic::task::future(async move {
-                    cosmic::desktop::spawn_desktop_exec(
-                        exec,
-                        Vec::<(String, String)>::new(),
-                        None,
-                        false,
-                    )
-                    .await;
+                    if let Err(why) = cosmic_launch::Launcher::new(&executable)
+                        .spawn_detached(&[] as &[&str])
+                        .await
+                    {
+                        tracing::error!(?why, "failed to launch the program of the applet");
+                    }
                     crate::app::Message::None
                 });
             }

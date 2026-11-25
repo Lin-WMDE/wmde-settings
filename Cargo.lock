@@ -8710,6 +8710,7 @@ dependencies = [
  "cosmic-comp-config",
  "cosmic-config",
  "cosmic-idle-config",
+ "cosmic-launch",
  "cosmic-mime-apps",
  "cosmic-osk-config",
  "cosmic-panel-config",
