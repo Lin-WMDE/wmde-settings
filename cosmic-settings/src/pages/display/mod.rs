@@ -368,7 +368,8 @@ impl page::Page<crate::pages::Message> for Page {
                     return;
                 };
 
-                let Ok(mut async_fd) = tokio::io::unix::AsyncFd::new(socket) else {
+                let socket_res = unsafe { tokio::io::unix::AsyncFd::register(socket) };
+                let Ok(mut async_fd) = socket_res else {
                     return;
                 };
 
@@ -539,17 +540,15 @@ impl Page {
                     {
                         tracing::debug!(old = ?self.dialog, new = ?mode, "Mode update");
                         match self.dialog {
-                            Some(Randr::Resolution(width, height)) => {
-                                if mode.size.0 == width && mode.size.1 == height {
-                                    self.config.resolution = Some((width, height));
-                                    return self.update(Message::DialogComplete);
-                                }
+                            Some(Randr::Resolution(width, height))
+                                if mode.size.0 == width && mode.size.1 == height =>
+                            {
+                                self.config.resolution = Some((width, height));
+                                return self.update(Message::DialogComplete);
                             }
-                            Some(Randr::RefreshRate(rate)) => {
-                                if mode.refresh_rate == rate {
-                                    self.config.refresh_rate = Some(rate);
-                                    return self.update(Message::DialogComplete);
-                                }
+                            Some(Randr::RefreshRate(rate)) if mode.refresh_rate == rate => {
+                                self.config.refresh_rate = Some(rate);
+                                return self.update(Message::DialogComplete);
                             }
                             _ => {}
                         }

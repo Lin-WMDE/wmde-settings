@@ -7,7 +7,7 @@ use crate::config::Config;
 use crate::pages::accessibility;
 #[cfg(feature = "page-bluetooth")]
 use crate::pages::bluetooth;
-use crate::pages::desktop::{self, appearance};
+use crate::pages::desktop::{self, appearance, wallpaper};
 #[cfg(feature = "page-display")]
 use crate::pages::display;
 #[cfg(feature = "page-input")]
@@ -21,6 +21,8 @@ use crate::pages::sound;
 use crate::pages::{self, applications, system, time};
 use crate::subscription::desktop_files;
 use crate::widget::{page_title, search_header};
+#[cfg(feature = "page-input")]
+use crate::{KeyboardCommands, ShortcutsCommands};
 use cosmic::app::context_drawer::ContextDrawer;
 use cosmic::app::{Core, Task};
 #[cfg(feature = "wayland")]
@@ -29,7 +31,7 @@ use cosmic::iced::event::{self, PlatformSpecific};
 use cosmic::iced::{self, Length, Subscription, keyboard, window};
 use cosmic::prelude::*;
 use cosmic::widget::{
-    button, column, container, icon, id_container, nav_bar, row, scrollable, segmented_button,
+    button, column, container, flex_row, icon, id_container, nav_bar, scrollable, segmented_button,
     settings, text_input,
 };
 use cosmic::{Element, surface};
@@ -107,7 +109,17 @@ impl SettingsApp {
             #[cfg(feature = "page-input")]
             PageCommands::Input => self.pages.page_id::<input::Page>(),
             #[cfg(feature = "page-input")]
-            PageCommands::Keyboard => self.pages.page_id::<input::keyboard::Page>(),
+            PageCommands::Keyboard { command } => match command {
+                None => self.pages.page_id::<input::keyboard::Page>(),
+                Some(KeyboardCommands::Shortcuts { command: None }) => {
+                    self.pages.page_id::<input::keyboard::shortcuts::Page>()
+                }
+                Some(KeyboardCommands::Shortcuts {
+                    command: Some(ShortcutsCommands::Custom),
+                }) => self
+                    .pages
+                    .page_id::<input::keyboard::shortcuts::custom::Page>(),
+            },
             #[cfg(feature = "page-legacy-applications")]
             PageCommands::LegacyApplications => self
                 .pages
@@ -131,6 +143,8 @@ impl SettingsApp {
             PageCommands::Time => self.pages.page_id::<time::Page>(),
             #[cfg(feature = "page-input")]
             PageCommands::Touchpad => self.pages.page_id::<input::touchpad::Page>(),
+            #[cfg(feature = "pop-os")]
+            PageCommands::OsUpdates => self.pages.page_id::<system::os_updates::Page>(),
             #[cfg(feature = "page-users")]
             PageCommands::Users => self.pages.page_id::<system::users::Page>(),
             #[cfg(feature = "page-networking")]
@@ -183,6 +197,7 @@ pub enum Message {
     SetTheme(cosmic::theme::Theme),
     SetWindowTitle,
     Surface(surface::Action<Message>),
+    WallpaperPage(cosmic_theme_bundle_config::Mode),
 }
 
 impl cosmic::Application for SettingsApp {
@@ -588,6 +603,21 @@ impl cosmic::Application for SettingsApp {
                         return page.update(message).map(Into::into);
                     }
                 }
+                crate::pages::Message::AppearanceTheme(message) => {
+                    if let Some(page) = self.pages.page_mut::<appearance::custom::Page>() {
+                        return page.update(message).map(Into::into);
+                    }
+                }
+
+                crate::pages::Message::AppearancePreview(theme) => {
+                    let custom = self.pages.page_id::<appearance::custom::Page>();
+                    let theme = match theme {
+                        Some(theme) if custom == Some(self.active_page) => theme,
+                        _ => cosmic::theme::system_preference(),
+                    };
+                    return cosmic::command::set_theme(theme);
+                }
+
                 crate::pages::Message::Appearance(message) => {
                     if let Some(page) = self.pages.page_mut::<appearance::Page>() {
                         return page.update(message).map(Into::into);
@@ -749,6 +779,13 @@ impl cosmic::Application for SettingsApp {
 
                 crate::pages::Message::StartupApps(message) => {
                     if let Some(page) = self.pages.page_mut::<applications::startup_apps::Page>() {
+                        return page.update(message).map(Into::into);
+                    }
+                }
+
+                #[cfg(feature = "pop-os")]
+                crate::pages::Message::Updates(message) => {
+                    if let Some(page) = self.pages.page_mut::<system::os_updates::Page>() {
                         return page.update(message).map(Into::into);
                     }
                 }
@@ -993,6 +1030,14 @@ impl cosmic::Application for SettingsApp {
                 self.core.window.show_context = true;
                 self.active_context_page = Some(page);
             }
+            Message::WallpaperPage(mode) => {
+                if let Some(page) = self.pages.page_mut::<wallpaper::Page>() {
+                    page.set_target_mode(mode);
+                }
+                if let Some(page) = self.pages.page_id::<wallpaper::Page>() {
+                    return self.activate_page(page);
+                }
+            }
 
             Message::Error(error) => {
                 tracing::error!(error, "error occurred");
@@ -1209,16 +1254,17 @@ impl SettingsApp {
                 Message::Page(parent),
             );
 
-            let mut page_header_content: cosmic::iced::widget::Row<'_, Message, Theme> =
-                row::with_capacity(2)
-                    .align_y(iced::Alignment::End)
-                    .push(page_header);
+            let mut page_header_content = vec![page_header];
 
             if let Some(element) = page.header_view() {
-                page_header_content = page_header_content.push(element.map(Message::from));
+                page_header_content.push(element.map(Message::from));
             }
 
-            page_header_content.into()
+            flex_row(page_header_content)
+                .width(Length::Fill)
+                .align_items(iced::Alignment::End)
+                .justify_content(cosmic::widget::JustifyContent::SPACE_BETWEEN)
+                .into()
         } else {
             cosmic::widget::text::title3(&page_info.title).into()
         };
@@ -1364,7 +1410,7 @@ impl SettingsApp {
 
         self.page_container(settings::view_column(sections))
             .apply(scrollable)
-            .apply(|w| id_container(w, self.search_scroll_id.clone()))
+            .id(self.search_scroll_id.clone())
             .into()
     }
 

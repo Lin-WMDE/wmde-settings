@@ -18,7 +18,7 @@ use slotmap::SlotMap;
 use std::hash::Hash;
 use std::iter;
 use std::time::Duration;
-use upower_dbus::DeviceProxy;
+use upower_zbus::DeviceProxy;
 
 static SCREEN_OFF_TIMES: &[Duration] = &[
     Duration::from_secs(2 * 60),
@@ -471,7 +471,7 @@ fn connected_devices() -> Section<crate::pages::Message> {
                             format!(
                                 "{}% - {}",
                                 connected_device.battery.percent,
-                                &connected_device.battery.remaining_time()
+                                connected_device.battery.remaining_time()
                             )
                         } else {
                             format!("{}%", connected_device.battery.percent)

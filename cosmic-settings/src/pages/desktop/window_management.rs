@@ -5,7 +5,9 @@ use cosmic::iced::Length;
 use cosmic::widget::{self, settings};
 use cosmic::{Apply, Element, surface};
 
-use cosmic_comp_config::{CosmicCompConfig, WindowSwitcherConfig, WindowSwitcherStyle};
+use cosmic_comp_config::{
+    CosmicCompConfig, DecorationPreference, WindowSwitcherConfig, WindowSwitcherStyle,
+};
 use cosmic_config::{ConfigGet, ConfigSet};
 use cosmic_settings_config::{Action, Binding, Shortcuts, shortcuts};
 use cosmic_settings_page::{self as page, Section, section};
@@ -28,6 +30,7 @@ pub enum Message {
     SwitcherBlur(bool),
     SwitcherAnimate(bool),
     Surface(surface::Action<crate::app::Message>),
+    SetDecorationPreference(DecorationPreference),
 }
 
 pub struct Page {
@@ -42,6 +45,7 @@ pub struct Page {
     edge_snap_threshold: u32,
     switcher: WindowSwitcherConfig,
     switcher_styles: Vec<String>,
+    decoration_preference: DecorationPreference,
 }
 
 impl Default for Page {
@@ -104,6 +108,15 @@ impl Default for Page {
             })
             .unwrap_or_else(|_| CosmicCompConfig::default().window_switcher);
 
+        let decoration_preference = comp_config
+            .get("decoration_preference")
+            .inspect_err(|err| {
+                if err.is_err() {
+                    error!(?err, "Failed to read config 'decoration_preference'")
+                }
+            })
+            .unwrap_or(DecorationPreference::ServerSide);
+
         Page {
             // WMDE: only the Start menu or nothing. The workspaces overview and the app
             // library are not in the stack, so upstream's other two choices led nowhere.
@@ -124,6 +137,7 @@ impl Default for Page {
                 fl!("window-switcher", "style-list"),
                 fl!("window-switcher", "style-none"),
             ],
+            decoration_preference,
         }
     }
 }
@@ -226,6 +240,15 @@ impl Page {
             Message::Surface(a) => {
                 return cosmic::task::message(crate::app::Message::Surface(a));
             }
+            Message::SetDecorationPreference(preference) => {
+                self.decoration_preference = preference;
+                if let Err(err) = self
+                    .comp_config
+                    .set("decoration_preference", self.decoration_preference)
+                {
+                    tracing::error!(?err, "Failed to set config 'decoration_preference'");
+                }
+            }
         };
         cosmic::iced::Task::none()
     }
@@ -270,6 +293,8 @@ pub fn window_management() -> Section<crate::pages::Message> {
         _launcher = fl!("super-key", "launcher");
         _none = fl!("super-key", "none");
         edge_gravity = fl!("edge-gravity");
+        decoration_preference = fl!("decoration-preference");
+        decoration_preference_desc = fl!("decoration-preference", "desc");
     });
 
     Section::default()
@@ -298,6 +323,20 @@ pub fn window_management() -> Section<crate::pages::Message> {
                         .toggler(page.edge_snap_threshold != 0, |is_enabled| {
                             Message::SetEdgeSnapThreshold(if is_enabled { 10 } else { 0 })
                         }),
+                )
+                .add(
+                    settings::item::builder(&descriptions[decoration_preference])
+                        .description(&descriptions[decoration_preference_desc])
+                        .toggler(
+                            page.decoration_preference == DecorationPreference::ServerSide,
+                            |is_enabled| {
+                                Message::SetDecorationPreference(if is_enabled {
+                                    DecorationPreference::ServerSide
+                                } else {
+                                    DecorationPreference::ClientSide
+                                })
+                            },
+                        ),
                 )
                 .apply(Element::from)
                 .map(crate::pages::Message::WindowManagement)

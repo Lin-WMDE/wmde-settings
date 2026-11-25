@@ -449,17 +449,18 @@ impl PageInner {
             return;
         };
 
+        // WMDE: the panel carries explicit radius and padding overrides, so the defaults
+        // keep following the theme here rather than in the panel.
         let radius = theme.corner_radii;
         let roundness: Roundness = radius.into();
 
-        if default.anchor_gap {
-            let radii = theme.corner_radii.radius_xl[0] as u32;
-            default.border_radius = radii;
+        default.border_radius_override = Some(if default.anchor_gap {
+            theme.corner_radii.radius_xl[0] as u32
         } else if matches!(roundness, Roundness::Round) && !default.expand_to_edges {
-            default.border_radius = 12;
+            12
         } else {
-            default.border_radius = 0;
-        }
+            0
+        });
 
         let spacing = theme.spacing;
         let density = Density::from(spacing);
@@ -474,11 +475,11 @@ impl PageInner {
             .as_ref()
             .is_some_and(|c| c.effective_look() == PanelLook::Island)
         {
-            default.padding = match roundness {
+            default.padding_override = Some(match roundness {
                 Roundness::Round => 4,
                 Roundness::SlightlyRound => 4,
                 Roundness::Square => 0,
-            };
+            });
         }
     }
 
@@ -500,14 +501,13 @@ impl PageInner {
                     let radius = theme.corner_radii;
                     let roundness: Roundness = radius.into();
 
-                    if default.anchor_gap {
-                        let radii = theme.corner_radii.radius_xl[0] as u32;
-                        default.border_radius = radii;
+                    default.border_radius_override = Some(if default.anchor_gap {
+                        theme.corner_radii.radius_xl[0] as u32
                     } else if matches!(roundness, Roundness::Round) && !default.expand_to_edges {
-                        default.border_radius = 12;
+                        12
                     } else {
-                        default.border_radius = 0;
-                    }
+                        0
+                    });
 
                     if let Err(err) = default.write_entry(config) {
                         tracing::error!(?err, "Error resetting panel config.");
@@ -575,7 +575,7 @@ impl PageInner {
                 } else {
                     0
                 };
-                _ = panel_config.set_border_radius(helper, new_radius).unwrap();
+                _ = panel_config.set_border_radius_override(helper, Some(new_radius));
             }
             Message::PanelThickness(px) => {
                 let size = PanelSize::Custom(px.clamp(
@@ -613,16 +613,16 @@ impl PageInner {
                 let radius = theme.cosmic().corner_radii.radius_xl[0] as u32;
 
                 _ = panel_config.set_expand_to_edges(helper, !island);
-                _ = panel_config.set_padding(helper, u32::from(island) * 4);
-                _ = panel_config.set_border_radius(
+                _ = panel_config.set_padding_override(helper, Some(u32::from(island) * 4));
+                _ = panel_config.set_border_radius_override(
                     helper,
-                    if panel_config.anchor_gap {
+                    Some(if panel_config.anchor_gap {
                         radius
                     } else if island {
                         radius.min(12)
                     } else {
                         0
-                    },
+                    }),
                 );
             }
             Message::Shadow(enabled) => {
@@ -644,7 +644,7 @@ impl PageInner {
                 } else {
                     0
                 };
-                _ = panel_config.set_border_radius(helper, new_radius).unwrap();
+                _ = panel_config.set_border_radius_override(helper, Some(new_radius));
             }
             Message::OpacityRequest(opacity) => {
                 panel_config.opacity = opacity;

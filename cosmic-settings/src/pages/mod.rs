@@ -44,6 +44,8 @@ pub enum Message {
     #[cfg(feature = "page-about")]
     About(system::about::Message),
     Appearance(desktop::appearance::Message),
+    AppearanceTheme(desktop::appearance::Message),
+    AppearancePreview(Option<cosmic::theme::Theme>),
     /// WMDE: a runtime applet settings page. Carries the entity of the page it came
     /// from, because these pages are not in `typed_page_ids` and there may be several.
     #[cfg(feature = "wayland")]
@@ -111,6 +113,8 @@ pub enum Message {
     #[cfg(feature = "page-sound")]
     SoundDeviceProfiles(sound::device_profiles::Message),
     StartupApps(applications::startup_apps::Message),
+    #[cfg(feature = "pop-os")]
+    Updates(system::os_updates::Message),
     #[cfg(feature = "page-users")]
     User(system::users::Message),
     #[cfg(feature = "page-input")]

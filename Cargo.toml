@@ -1,14 +1,20 @@
 [workspace]
-members = ["cosmic-settings", "page", "pages/*", "subscriptions/*"]
+members = [
+    "cosmic-settings",
+    "page",
+    "pages/*",
+    "subscriptions/*",
+    "theme-bundle-config",
+]
 default-members = ["cosmic-settings"]
 resolver = "3"
 
 [workspace.package]
-rust-version = "1.93"
+rust-version = "1.95"
 
 [workspace.dependencies]
 cosmic-randr = { git = "https://github.com/pop-os/cosmic-randr" }
-tokio = { version = "1.53.1", features = ["macros"] }
+tokio = { version = "1.54.1", features = ["macros"] }
 iced_winit = { git = "https://github.com/pop-os/libcosmic", default-features = false }
 image = { version = "0.25.10", default-features = false, features = [
     "jpeg",
@@ -17,6 +23,10 @@ image = { version = "0.25.10", default-features = false, features = [
     "webp",
     "hdr",
 ] }
+fontdb = "0.23.0"
+tracing = "0.1.44"
+walkdir = "=2.5.0"
+jxl-image-rs-integration = "0.8"
 
 [workspace.dependencies.libcosmic]
 features = [
@@ -29,7 +39,20 @@ features = [
 ]
 git = "https://github.com/pop-os/libcosmic"
 
+[workspace.dependencies.ron]
+version = "0.12"
+
+[workspace.dependencies.serde]
+version = "1"
+features = ["derive"]
+
+[workspace.dependencies.zip]
+version = "9"
+
 [workspace.dependencies.cosmic-config]
+git = "https://github.com/pop-os/libcosmic"
+
+[workspace.dependencies.cosmic-theme]
 git = "https://github.com/pop-os/libcosmic"
 
 # wmde-bg renamed its config crate to `wmde-bg-config` (ships the `fun.wmde.Background`
@@ -80,10 +103,6 @@ debug = true
 # [patch.'https://github.com/pop-os/cosmic-text']
 # cosmic-text = { git = "https://github.com/pop-os/cosmic-text//", rev = "b017d7c" }
 
-[patch.'https://github.com/pop-os/cosmic-protocols']
-cosmic-protocols = { git = "https://github.com/pop-os/cosmic-protocols//", rev = "c0cff4d" }
-cosmic-client-toolkit = { git = "https://github.com/pop-os/cosmic-protocols//", rev = "c0cff4d" }
-
 # Consume the WMDE forks of the shared settings-daemon config/audio crates so the
 # repointed cross-component ids (fun.wmde.SettingsDaemon, fun.wmde.Settings.Shortcuts,
 # varlink fun.wmde.Settings/.Audio) resolve through the fork's constants (A.6).
@@ -112,6 +131,7 @@ libcosmic = { path = "../libcosmic" }
 cosmic-config = { path = "../libcosmic/cosmic-config" }
 cosmic-config-derive = { path = "../libcosmic/cosmic-config-derive" }
 cosmic-theme = { path = "../libcosmic/cosmic-theme" }
+cosmic-launch = { path = "../libcosmic/cosmic-launch" }
 iced = { path = "../libcosmic/iced" }
 iced_accessibility = { path = "../libcosmic/iced/accessibility" }
 iced_core = { path = "../libcosmic/iced/core" }
@@ -138,13 +158,14 @@ atspi-common = { git = "https://github.com/wash2/atspi" }
 cosmic-randr = { path = "../wmde-randr/lib" }
 cosmic-randr-shell = { path = "../wmde-randr/shell" }
 
+# Binding crates from the WMDE fork of dbus-settings-bindings (crate names as upstream).
+# switcheroo-control-zbus comes in through libcosmic's cosmic-launch.
 [patch."https://github.com/pop-os/dbus-settings-bindings"]
-accounts-zbus = { path = "../wmde-dbus-settings-bindings/accounts-zbus" }
-bluez-zbus = { path = "../wmde-dbus-settings-bindings/bluez" }
-cosmic-dbus-a11y = { path = "../wmde-dbus-settings-bindings/a11y" }
-cosmic-dbus-networkmanager = { path = "../wmde-dbus-settings-bindings/networkmanager" }
+a11y-zbus = { path = "../wmde-dbus-settings-bindings/a11y" }
+accounts-zbus = { path = "../wmde-dbus-settings-bindings/accounts" }
+cosmic-bluez-zbus = { path = "../wmde-dbus-settings-bindings/bluez" }
 hostname1-zbus = { path = "../wmde-dbus-settings-bindings/hostname1" }
-locale1 = { path = "../wmde-dbus-settings-bindings/locale1" }
-nm-secret-agent-manager = { path = "../wmde-dbus-settings-bindings/nm-secret-agent-manager" }
-timedate-zbus = { path = "../wmde-dbus-settings-bindings/timedate" }
-upower_dbus = { path = "../wmde-dbus-settings-bindings/upower" }
+locale1-zbus = { path = "../wmde-dbus-settings-bindings/locale1" }
+switcheroo-control-zbus = { path = "../wmde-dbus-settings-bindings/switcheroo-control" }
+timedate1-zbus = { path = "../wmde-dbus-settings-bindings/timedate1" }
+upower-zbus = { path = "../wmde-dbus-settings-bindings/upower" }

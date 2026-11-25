@@ -156,6 +156,7 @@ no-vpn = No VPN connections available.
 password = Password
 password-confirm = Confirm password
 qr-code-unavailable = QR code not available
+edit = Edit
 remove = Remove
 scan-to-connect-description = Scan the QR code to connect to this network.
 settings = Settings
@@ -284,6 +285,7 @@ accessibility = Accessibility
     .color-filters = Color filters
     .shake-cursor = Shake pointer to find it
     .shake-cursor-desc = Quickly shake the mouse to temporarily enlarge the pointer
+    .cursor-size = Pointer size
 
 hearing = Hearing
     .mono = Play stereo audio as mono
@@ -362,7 +364,10 @@ never = Never
 ## Desktop: Appearance
 
 appearance = Appearance
+    .title = Customize theme
+    .description = Wallpaper, colors, and the shape of the look on screen
 
+change-wallpaper = Change wallpaper
 accent-color = Accent color
 app-background = Window background
 auto = Auto
@@ -375,10 +380,22 @@ export = Export
 hex = Hex
 import = Import
 light = Light
-mode-and-colors = Mode and colors
+mode = Mode
 recent-colors = Recent colors
 reset-to-default = Reset to default
 rgb = RGB
+theme-bundles-archive = Theme bundle
+theme-bundles-theme-file = Legacy theme file
+theme-bundles-dark = Dark theme
+theme-bundles-empty = No saved themes yet
+theme-bundles-import = Import theme
+theme-bundles-import-file = Select file
+theme-bundles-import-input-label = Theme name
+theme-bundles-import-title = Import theme
+theme-bundles-light = Light theme
+theme-bundles-rename-title = Rename theme
+theme-bundles-save-as = Save as...
+theme-bundles-save-as-title = Save theme as
 window-hint-accent = Active window hint color
 window-hint-accent-toggle = Use theme accent color as active window hint
 
@@ -418,6 +435,9 @@ style = Style
     .round = Round
     .slightly-round = Slightly round
     .square = Square
+    .frosty = Frosty
+    .glassy = Glassy
+    .custom = Custom
     .frosted-glass = Frosted glass
     .frosted-system-interface = System interface
     .frosted-system-interface-desc = Applies frosted glass to Launcher, application library, workspace overview, on-screen controls
@@ -441,10 +461,11 @@ window-management-appearance = Window management
     .active-hint = Active window hint size
     .gaps = Gaps around tiled windows
 
-### Experimental
+### Fonts and icons
 
-experimental-settings = Experimental settings
-icons-and-toolkit = Icons and toolkit theming
+font-and-icons = Font and icons
+icons-theme = Icons theme
+toolkit-theming = Toolkit theming
 interface-font = System font
 monospace-font = Monospace font
 shadow-and-corners = Window shadow and corners
@@ -523,6 +544,9 @@ super-key = Super key action
     .workspaces = Open Workspaces
     .applications = Open Applications
     .none = None
+
+decoration-preference = Use system window headers when possible
+    .desc = Applications may use their own window headers in some cases
 
 edge-gravity = Floating windows gravitate to nearby edges
 
@@ -1225,3 +1249,26 @@ hide-details = Hide details
 
 display-refresh-rate-hz = { $rate } Hz
 bluetooth-passkey-progress = { $entered } / 6 keys entered
+
+## System: Updates
+
+frequency-daily = Daily
+frequency-weekly = Weekly
+frequency-monthly = Monthly
+time-am = AM
+time-friday = Friday
+time-hour = Hour
+time-minute = Minute
+time-monday = Monday
+time-pm = PM
+time-saturday = Saturday
+time-sunday = Sunday
+time-thursday = Thursday
+time-tuesday = Tuesday
+time-wednesday = Wednesday
+time-weekdays = Weekdays
+
+system-and-app-updates = System & application updates
+    .schedule = Automatic update schedule
+    .automatic-toggle = Enable automatic updates
+    .notifications-toggle = Update notifications
