@@ -522,23 +522,43 @@ impl Page {
 
     /// Applies the current settings to wmde-bg.
     pub fn config_apply(&mut self) {
+        use crate::pages::desktop::appearance::theme_bundles;
+
         let mode = self
             .target_mode
-            .unwrap_or_else(crate::pages::desktop::appearance::theme_bundles::on_screen_mode);
-        let Some(context) =
-            crate::pages::desktop::appearance::theme_bundles::display_background(mode)
-        else {
+            .unwrap_or_else(theme_bundles::on_screen_mode);
+        let Some(context) = theme_bundles::display_background(mode) else {
             tracing::warn!("failed to get background config for mode");
             return;
         };
 
+        self.config_apply_to(&context);
+
+        // WMDE: one background whatever the theme mode (user decision 2026-11-25, as Windows has
+        // one): the other mode gets what this one was given, and the active theme of each mode
+        // keeps it, so its card shows the picture on the desktop.
+        if let Err(error) = theme_bundles::mirror_background(mode) {
+            tracing::warn!(
+                ?error,
+                "failed to copy the background to the other theme mode"
+            );
+        }
+        for mode in cosmic_theme_bundle_config::Mode::ALL {
+            if let Err(error) = theme_bundles::sync_active_background_mode(mode) {
+                tracing::warn!(?error, "failed to sync the active theme bundle background");
+            }
+        }
+    }
+
+    /// Write the current settings into one mode's background config.
+    fn config_apply_to(&mut self, context: &cosmic_bg_config::Context) {
         // Keep the toggle effective even if the current selection cannot be written.
         if let Err(error) = context.set_same_on_all(self.wallpaper_service_config.same_on_all) {
             tracing::warn!(?error, "failed to set the same-on-all background setting");
         }
 
         let Some(output) = self.config_output().map(String::from) else {
-            self.reload_background_config(&context);
+            self.reload_background_config(context);
             return;
         };
 
@@ -559,7 +579,7 @@ impl Page {
                 match self.config_wallpaper_entry(output, self.config.current_folder()) {
                     Some(entry) => entry,
                     None => {
-                        self.reload_background_config(&context);
+                        self.reload_background_config(context);
                         return;
                     }
                 }
@@ -570,12 +590,12 @@ impl Page {
                     match self.config_wallpaper_entry(output, path.clone()) {
                         Some(entry) => entry,
                         None => {
-                            self.reload_background_config(&context);
+                            self.reload_background_config(context);
                             return;
                         }
                     }
                 } else {
-                    self.reload_background_config(&context);
+                    self.reload_background_config(context);
                     return;
                 }
             }
@@ -583,15 +603,10 @@ impl Page {
             Choice::Color(ref color) => Entry::new(output, wallpaper::Source::Color(color.clone())),
         };
 
-        wallpaper::set(&mut self.wallpaper_service_config, &context, entry);
-        self.reload_background_config(&context);
+        wallpaper::set(&mut self.wallpaper_service_config, context, entry);
+        self.reload_background_config(context);
         if !self.wallpaper_service_config.same_on_all {
-            self.seed_missing_output_entries(&context);
-        }
-        if let Err(error) =
-            crate::pages::desktop::appearance::theme_bundles::sync_active_background_mode(mode)
-        {
-            tracing::warn!(?error, "failed to sync the active theme bundle background");
+            self.seed_missing_output_entries(context);
         }
     }
 

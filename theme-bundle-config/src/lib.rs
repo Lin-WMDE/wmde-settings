@@ -596,7 +596,9 @@ impl Store {
         Ok(Some(bundle))
     }
 
-    /// Apply a bundle's background to the live config for a mode.
+    /// Apply a bundle's background to the live config for a mode - and, in WMDE, for the other
+    /// mode as well: the desktop shows one background whatever the mode (user decision
+    /// 2026-11-25, as Windows has one), so choosing a theme sets it everywhere.
     pub fn apply_background(&self, slug: &str, mode: Mode) -> Result<bool, Error> {
         let user = self.bundle_config(slug, Part::Background)?;
         let from = if user
@@ -613,6 +615,30 @@ impl Store {
             }
         };
 
+        if !self.write_background(&from, mode)? {
+            return Ok(false);
+        }
+        for other in Mode::ALL.into_iter().filter(|other| *other != mode) {
+            self.write_background(&from, other)?;
+        }
+        Ok(true)
+    }
+
+    /// WMDE: copy a mode's live background to the other mode, after something wrote one mode
+    /// only - the wallpaper page writes the mode it edits. Keeps the one background of
+    /// [`Store::apply_background`].
+    pub fn mirror_background(&self, from: Mode) -> Result<bool, Error> {
+        let source = self.live_config(Part::Background, from)?;
+        let mut written = false;
+        for other in Mode::ALL.into_iter().filter(|other| *other != from) {
+            written |= self.write_background(&source, other)?;
+        }
+        Ok(written)
+    }
+
+    /// Write the background `from` holds into the live config of `mode`. False when `from` has
+    /// no background to give.
+    fn write_background(&self, from: &Config, mode: Mode) -> Result<bool, Error> {
         let base = from.get::<cosmic_bg_config::Entry>(BASE).ok();
         let same_on_all = from
             .get::<bool>(cosmic_bg_config::SAME_ON_ALL)

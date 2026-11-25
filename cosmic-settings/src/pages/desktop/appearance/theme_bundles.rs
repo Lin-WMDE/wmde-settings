@@ -277,6 +277,15 @@ pub fn sync_active_background_mode(mode: Mode) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+// WMDE: one background for both modes - copy what a mode got to the other one.
+pub fn mirror_background(from: Mode) -> Result<(), String> {
+    let store = Store::new().map_err(|error| error.to_string())?;
+    store
+        .mirror_background(from)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 pub fn display_background(mode: Mode) -> Option<cosmic_bg_config::Context> {
     Store::new().ok()?.display_background(mode).ok()
 }
