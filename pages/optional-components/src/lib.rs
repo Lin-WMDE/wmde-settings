@@ -39,9 +39,35 @@ pub const LOCAL_DB: &str = "/var/lib/pacman/local";
 /// pacman's lock file: present while any pacman, yay or the helper itself runs.
 pub const DB_LOCK: &str = "/var/lib/pacman/db.lck";
 
-/// The transient unit the transaction runs in, so that closing Settings cannot kill
-/// pacman in the middle of a commit.
-pub const UNIT: &str = "wmde-pkg";
+/// Transient units are `wmde-pkg-<verb>`: the transaction runs in one, so closing Settings
+/// cannot kill pacman in the middle of a commit. Every verb shares the prefix, so one glob
+/// tells whether any of them (this page's or the system update's) is running.
+pub const UNIT_PREFIX: &str = "wmde-pkg-";
+
+/// Runtime directory for `<verb>.log` (the transaction's output, 0644) and `<verb>.result`
+/// (how it ended). Shared with the system update, which uses the same layout.
+pub const RUN_DIR: &str = "/run/wmde";
+
+/// The verb of this page.
+pub const APPLY: &str = "apply";
+
+/// The unit of a verb: `wmde-pkg-apply.service`.
+#[must_use]
+pub fn unit(verb: &str) -> String {
+    format!("{UNIT_PREFIX}{verb}.service")
+}
+
+/// `/run/wmde/<verb>.log`.
+#[must_use]
+pub fn log_path(verb: &str) -> PathBuf {
+    Path::new(RUN_DIR).join(format!("{verb}.log"))
+}
+
+/// `/run/wmde/<verb>.result`.
+#[must_use]
+pub fn result_path(verb: &str) -> PathBuf {
+    Path::new(RUN_DIR).join(format!("{verb}.result"))
+}
 
 /// Description format version this build understands.
 pub const SUPPORTED: u32 = 1;
@@ -65,6 +91,53 @@ pub enum After {
     Relogin,
     /// Reboot: a kernel module may not load into the running kernel.
     Reboot,
+}
+
+/// The strongest "after" of several: a reboot covers a relogin.
+#[must_use]
+pub fn after_of(afters: impl IntoIterator<Item = After>) -> Option<After> {
+    afters
+        .into_iter()
+        .fold(None, |found, after| match (found, after) {
+            (Some(After::Reboot), _) | (_, After::Reboot) => Some(After::Reboot),
+            _ => Some(After::Relogin),
+        })
+}
+
+/// What `<verb>.result` records: `exit=N` and `after=none|relogin|reboot`, one per line.
+/// Written last and atomically, so a log without a result means the transaction died.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Finished {
+    pub exit: u8,
+    pub after: Option<After>,
+}
+
+impl Finished {
+    #[must_use]
+    pub fn to_text(&self) -> String {
+        let after = match self.after {
+            None => "none",
+            Some(After::Relogin) => "relogin",
+            Some(After::Reboot) => "reboot",
+        };
+        format!("exit={}\nafter={after}\n", self.exit)
+    }
+
+    /// Unknown keys are ignored (the system update adds `snapshot=`); `exit` is required.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut exit = None;
+        let mut after = None;
+        for line in text.lines() {
+            match line.trim().split_once('=') {
+                Some(("exit", value)) => exit = value.parse().ok(),
+                Some(("after", "relogin")) => after = Some(After::Relogin),
+                Some(("after", "reboot")) => after = Some(After::Reboot),
+                _ => {}
+            }
+        }
+        Some(Self { exit: exit?, after })
+    }
 }
 
 /// One description file, checked.
@@ -532,6 +605,35 @@ mod tests {
             "Raster image editor"
         );
         assert_eq!(resolve(&c.name, &uk), "GIMP");
+    }
+
+    #[test]
+    fn results_round_trip_and_tolerate_extra_keys() {
+        let finished = Finished {
+            exit: 12,
+            after: Some(After::Reboot),
+        };
+        assert_eq!(Finished::parse(&finished.to_text()), Some(finished));
+        assert_eq!(
+            Finished::parse("exit=0\nsnapshot=42\n"),
+            Some(Finished {
+                exit: 0,
+                after: None
+            })
+        );
+        assert_eq!(Finished::parse("after=reboot\n"), None);
+        assert_eq!(unit(APPLY), "wmde-pkg-apply.service");
+        assert_eq!(result_path(APPLY), Path::new("/run/wmde/apply.result"));
+    }
+
+    #[test]
+    fn a_reboot_covers_a_relogin() {
+        assert_eq!(after_of([]), None);
+        assert_eq!(after_of([After::Relogin]), Some(After::Relogin));
+        assert_eq!(
+            after_of([After::Relogin, After::Reboot, After::Relogin]),
+            Some(After::Reboot)
+        );
     }
 
     #[test]

@@ -19,7 +19,8 @@ use cosmic_settings_page::{self as page, Section, section};
 use slotmap::SlotMap;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use wmde_optional_components::{self as components, After, Component, resolve};
+use std::time::Duration;
+use wmde_optional_components::{self as components, After, Component, Finished, after_of, resolve};
 
 /// Category ids in the order the page lists them. Anything else goes last, as "Other".
 const CATEGORIES: [&str; 9] = [
@@ -37,6 +38,13 @@ const CATEGORIES: [&str; 9] = [
 /// How many lines of the helper's output an error shows.
 const ERROR_LINES: usize = 15;
 
+/// A transaction that ended this recently, with no Settings watching it (the window was
+/// closed meanwhile), is reported when the page opens.
+const FRESH_RESULT: Duration = Duration::from_mins(15);
+
+/// How often the page looks whether a transaction it did not start has ended.
+const WATCH_EVERY: Duration = Duration::from_secs(2);
+
 #[derive(Clone, Debug)]
 pub enum Message {
     Loaded(Box<Loaded>),
@@ -46,6 +54,11 @@ pub enum Message {
     Toggle(String, bool),
     Apply,
     Applied(Outcome),
+    /// On entry: is a transaction running (started by an earlier Settings), and how did the
+    /// last one end if it is fresh and not shown yet.
+    Probed(bool, Option<Outcome>),
+    /// The transaction someone else started has ended.
+    Recovered(Outcome),
 }
 
 impl From<Message> for crate::app::Message {
@@ -97,7 +110,10 @@ pub struct Page {
     /// What the boxes show; differs from `installed` until "Apply".
     wanted: BTreeSet<String>,
     updates: Updates,
+    /// This page's own pkexec call is running.
     applying: bool,
+    /// A transaction this Settings did not start is running (the window was reopened).
+    watching: bool,
     outcome: Option<Outcome>,
 }
 
@@ -122,8 +138,8 @@ impl page::Page<crate::pages::Message> for Page {
     }
 
     fn on_enter(&mut self) -> Task<crate::pages::Message> {
-        // An apply in flight owns the state, and its result reloads the list.
-        if self.applying {
+        // A transaction in flight owns the state, and its end reloads the list.
+        if self.busy() {
             return Task::none();
         }
 
@@ -132,7 +148,8 @@ impl page::Page<crate::pages::Message> for Page {
 
         // Search enters every matching page on each keystroke, so the work is abortable and
         // the blocking part goes to the blocking pool.
-        let (task, handle) = Task::batch([load(), check_updates()]).abortable();
+        let (task, handle) =
+            Task::batch([load(), check_updates(), probe(self.outcome.is_none())]).abortable();
         self.on_enter_handle = Some(handle);
         task
     }
@@ -232,13 +249,33 @@ impl Page {
                 // Whatever happened, the boxes have to show what is installed now.
                 return load().map(Into::into);
             }
+
+            Message::Probed(running, last) => {
+                if running {
+                    self.watching = true;
+                    return watch().map(Into::into);
+                }
+                if let Some(last) = last {
+                    self.outcome = Some(last);
+                }
+            }
+
+            Message::Recovered(outcome) => {
+                self.watching = false;
+                self.outcome = Some(outcome);
+                return load().map(Into::into);
+            }
         }
 
         Task::none()
     }
 
+    fn busy(&self) -> bool {
+        self.applying || self.watching
+    }
+
     fn can_apply(&self, install: &[String], remove: &[String]) -> bool {
-        !self.applying
+        !self.busy()
             && (!install.is_empty() || !remove.is_empty())
             && (install.is_empty() || self.updates == Updates::UpToDate)
     }
@@ -249,14 +286,6 @@ impl Page {
             self.installed.difference(&self.wanted).count(),
         )
     }
-}
-
-/// The strongest "after" among the components being installed: a reboot covers a relogin.
-fn after_of(afters: impl Iterator<Item = After>) -> Option<After> {
-    afters.fold(None, |found, after| match (found, after) {
-        (Some(After::Reboot), _) | (_, After::Reboot) => Some(After::Reboot),
-        _ => Some(After::Relogin),
-    })
 }
 
 fn category_rank(category: &str) -> usize {
@@ -351,6 +380,71 @@ fn check_updates() -> Task<crate::pages::Message> {
     })
 }
 
+fn apply_running() -> bool {
+    std::process::Command::new("systemctl")
+        .args(["is-active", "--quiet", &components::unit(components::APPLY)])
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// How the last transaction ended, from `/run/wmde/apply.result` and the log next to it. No
+/// result after the unit ended means it was killed before it could write one.
+fn read_outcome() -> Outcome {
+    let tail = || {
+        let log =
+            std::fs::read_to_string(components::log_path(components::APPLY)).unwrap_or_default();
+        let lines: Vec<&str> = log.trim().lines().collect();
+        lines[lines.len().saturating_sub(ERROR_LINES)..].join("\n")
+    };
+
+    match std::fs::read_to_string(components::result_path(components::APPLY))
+        .ok()
+        .and_then(|text| Finished::parse(&text))
+    {
+        Some(Finished { exit, after }) if exit == components::exit::OK => Outcome::Done(after),
+        Some(Finished { exit, .. }) if exit == components::exit::BUSY => Outcome::Busy,
+        _ => Outcome::Failed(tail()),
+    }
+}
+
+/// On entry: a running transaction, or a fresh result nobody saw.
+fn probe(want_last: bool) -> Task<crate::pages::Message> {
+    Task::future(async move {
+        let (running, last) = tokio::task::spawn_blocking(move || {
+            if apply_running() {
+                return (true, None);
+            }
+            let fresh = want_last
+                && std::fs::metadata(components::result_path(components::APPLY))
+                    .and_then(|meta| meta.modified())
+                    .ok()
+                    .and_then(|modified| modified.elapsed().ok())
+                    .is_some_and(|age| age < FRESH_RESULT);
+            (false, fresh.then(read_outcome))
+        })
+        .await
+        .unwrap_or((false, None));
+        Message::Probed(running, last).into()
+    })
+}
+
+/// Wait for a transaction this Settings did not start. A blocking-pool thread polls
+/// `systemctl` until the unit is gone; it ends with the transaction even if the page is
+/// left.
+fn watch() -> Task<crate::pages::Message> {
+    Task::future(async move {
+        let outcome = tokio::task::spawn_blocking(|| {
+            while apply_running() {
+                std::thread::sleep(WATCH_EVERY);
+            }
+            read_outcome()
+        })
+        .await
+        .unwrap_or_else(|err| Outcome::Failed(err.to_string()));
+        Message::Recovered(outcome).into()
+    })
+}
+
 async fn run_helper(remove: Vec<String>, install: Vec<String>, after: Option<After>) -> Outcome {
     let mut command = tokio::process::Command::new("pkexec");
     command.arg(components::HELPER_PATH).arg("apply");
@@ -376,7 +470,7 @@ async fn run_helper(remove: Vec<String>, install: Vec<String>, after: Option<Aft
         Some(127) => Outcome::NotAuthorized,
         Some(code) if code == i32::from(components::exit::BUSY) => Outcome::Busy,
         _ => {
-            // stderr: the helper's own words; stdout: the tail of pacman's journal.
+            // stderr: the helper's own words; stdout: the tail of the transaction log.
             let log = format!(
                 "{}\n{}",
                 String::from_utf8_lossy(&output.stderr).trim(),
@@ -419,7 +513,7 @@ fn status() -> Section<crate::pages::Message> {
             let mut view = widget::column::with_capacity(3).spacing(space_s);
 
             // What blocks or is happening right now.
-            let notice: Option<crate::pages::Element<'_>> = if page.applying {
+            let notice: Option<crate::pages::Element<'_>> = if page.busy() {
                 Some(with_spinner(&desc[applying]))
             } else {
                 match page.updates {
@@ -588,7 +682,7 @@ fn component_row<'a>(page: &'a Page, component: &'a Component) -> crate::pages::
     let installed = page.installed.contains(&component.id);
     // An installed component can always be unchecked; a new one only on an up-to-date
     // system.
-    let enabled = !page.applying && (installed || page.updates == Updates::UpToDate);
+    let enabled = !page.busy() && (installed || page.updates == Updates::UpToDate);
 
     let name = resolve(&component.name, &page.languages);
     let description = resolve(&component.description, &page.languages);
@@ -622,16 +716,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_reboot_covers_a_relogin() {
-        assert_eq!(after_of([].into_iter()), None);
-        assert_eq!(after_of([After::Relogin].into_iter()), Some(After::Relogin));
-        assert_eq!(
-            after_of([After::Relogin, After::Reboot, After::Relogin].into_iter()),
-            Some(After::Reboot)
-        );
-    }
-
-    #[test]
     fn unknown_categories_go_last() {
         assert_eq!(category_rank("system"), 0);
         assert_eq!(category_rank("games"), CATEGORIES.len() - 1);
@@ -653,5 +737,9 @@ mod tests {
 
         page.applying = true;
         assert!(!page.can_apply(&one, &[]));
+
+        page.applying = false;
+        page.watching = true;
+        assert!(!page.can_apply(&[], &one));
     }
 }

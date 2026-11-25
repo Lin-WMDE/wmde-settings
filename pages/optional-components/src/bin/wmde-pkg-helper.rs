@@ -10,25 +10,33 @@
 //! `/usr/share/wmde/optional-components/`. Nothing the caller passes ever reaches pacman as
 //! an option: the helper builds every pacman command line itself.
 //!
-//! `apply` checks the request and hands the work to a transient systemd unit running the
-//! internal verb `transact`. pacman therefore does not die with Settings: closing the window
-//! (or Settings crashing) mid-commit would otherwise send it SIGPIPE/SIGHUP halfway through
-//! unpacking. `systemd-inhibit` keeps the machine from shutting down or sleeping meanwhile.
-//! The output goes to the journal of the unit; `apply` prints its tail when the transaction
-//! fails.
+//! `apply` checks the request and hands the work to the transient unit `wmde-pkg-apply`,
+//! which runs the internal verb `transact`. pacman therefore does not die with Settings:
+//! closing the window (or Settings crashing) mid-commit would otherwise send it
+//! SIGPIPE/SIGHUP halfway through unpacking. `systemd-inhibit` keeps the machine from
+//! shutting down or sleeping meanwhile.
 //!
-//! The system update session adds `upgrade` here as one more verb.
+//! The unit writes its output to `/run/wmde/apply.log` and, last, `/run/wmde/apply.result`
+//! (`exit=`, `after=`), so a page opened later can tell how it ended: `--collect` unloads
+//! the unit, and its exit status with it. The system update uses the same layout under its
+//! own verb, `upgrade`.
 
 use std::collections::BTreeSet;
+use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::process::{Command, ExitCode};
 use wmde_optional_components::{
-    Component, DB_LOCK, LOCAL_DB, Plan, SYSTEM_DIR, UNIT, exit, installed_names,
-    langpack_candidates, languages, load, nvidia_lib32,
+    APPLY, Component, DB_LOCK, Finished, LOCAL_DB, Plan, RUN_DIR, SYSTEM_DIR, UNIT_PREFIX,
+    after_of, exit, installed_names, langpack_candidates, languages, load, log_path, nvidia_lib32,
+    result_path, unit,
 };
 
 const USAGE: &str = "usage: wmde-pkg-helper apply [--remove ID...] [--install ID...]";
+
+/// Lines of the log `apply` prints when the transaction fails.
+const TAIL_LINES: usize = 30;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -65,6 +73,45 @@ fn components(plan: &Plan) -> Result<Vec<Component>, String> {
         .collect()
 }
 
+/// pacman's lock, or any `wmde-pkg-*` unit that is starting, running or stopping. The
+/// units count even before pacman takes the lock (the update takes a snapshot first).
+fn busy() -> bool {
+    if Path::new(DB_LOCK).exists() {
+        return true;
+    }
+    Command::new("systemctl")
+        .args([
+            "list-units",
+            "--type=service",
+            "--state=activating,active,deactivating",
+            "--no-legend",
+            "--plain",
+        ])
+        .arg(format!("{UNIT_PREFIX}*"))
+        .output()
+        .is_ok_and(|output| !output.stdout.trim_ascii().is_empty())
+}
+
+/// `/run/wmde` (0755), an empty `apply.log` (0644) and no stale `apply.result`.
+fn prepare_run_dir() -> std::io::Result<()> {
+    fs::create_dir_all(RUN_DIR)?;
+    fs::set_permissions(RUN_DIR, fs::Permissions::from_mode(0o755))?;
+
+    let log = log_path(APPLY);
+    OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o644)
+        .open(&log)?;
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o644))?;
+
+    match fs::remove_file(result_path(APPLY)) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    }
+}
+
 /// Entry point for pkexec: check, then run the transaction in its own unit and wait.
 fn apply(args: &[String]) -> u8 {
     if !is_root() {
@@ -91,7 +138,7 @@ fn apply(args: &[String]) -> u8 {
         return exit::USAGE;
     }
 
-    if Path::new(DB_LOCK).exists() || unit_active() {
+    if busy() {
         say("wmde-pkg-helper: the package database is in use by another program");
         return exit::BUSY;
     }
@@ -103,24 +150,29 @@ fn apply(args: &[String]) -> u8 {
             return exit::FAILED;
         }
     };
+    if let Err(err) = prepare_run_dir() {
+        say(&format!("wmde-pkg-helper: {RUN_DIR}: {err}"));
+        return exit::FAILED;
+    }
 
     plan.uid = Some(uid);
-    let since = format!(
-        "@{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs())
-    );
+    let log = log_path(APPLY);
 
     let status = Command::new("systemd-run")
+        .arg(format!("--unit={}", unit(APPLY)))
         .args([
-            "--unit",
-            UNIT,
             "--description=WMDE optional components",
             "--collect",
             "--wait",
             "--quiet",
             "--service-type=exec",
+        ])
+        // stderr inherits stdout: both land in the log, in order.
+        .arg(format!(
+            "--property=StandardOutput=append:{}",
+            log.display()
+        ))
+        .args([
             "--",
             "/usr/bin/systemd-inhibit",
             "--what=shutdown:sleep",
@@ -133,65 +185,71 @@ fn apply(args: &[String]) -> u8 {
         .args(plan.to_args())
         .status();
 
-    let code = match status {
-        Ok(status) => match status.code() {
-            Some(0) => exit::OK,
-            Some(code) => u8::try_from(code)
-                .ok()
-                .filter(|code| (exit::BUSY..=exit::FAILED).contains(code))
-                .unwrap_or(exit::FAILED),
-            _ => exit::FAILED,
-        },
-        Err(err) => {
-            say(&format!("wmde-pkg-helper: systemd-run: {err}"));
-            return exit::FAILED;
-        }
-    };
+    if let Err(err) = status {
+        say(&format!("wmde-pkg-helper: systemd-run: {err}"));
+        return exit::FAILED;
+    }
+
+    // The result file is the record; a unit that died before writing it failed.
+    let code = fs::read_to_string(result_path(APPLY))
+        .ok()
+        .and_then(|text| Finished::parse(&text))
+        .map_or(exit::FAILED, |finished| finished.exit);
 
     if code != exit::OK {
-        print_journal_tail(&since);
+        print_log_tail();
     }
     code
 }
 
-fn unit_active() -> bool {
-    Command::new("systemctl")
-        .args(["is-active", "--quiet", &format!("{UNIT}.service")])
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
-/// The last lines pacman wrote, for Settings to show when something went wrong.
-fn print_journal_tail(since: &str) {
-    let Ok(output) = Command::new("journalctl")
-        .args(["--unit", &format!("{UNIT}.service"), "--since", since])
-        .args(["--output=cat", "--no-pager", "--lines=30"])
-        .output()
-    else {
+/// The last lines of the log, for Settings to show when something went wrong.
+fn print_log_tail() {
+    let Ok(text) = fs::read_to_string(log_path(APPLY)) else {
         return;
     };
-    let _ = std::io::stdout().write_all(&output.stdout);
+    let lines: Vec<&str> = text.lines().collect();
+    let tail = lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n");
+    let _ = writeln!(std::io::stdout(), "{tail}");
 }
 
-/// Runs inside the transient unit, as root: remove, then install, then groups.
+/// Runs inside `wmde-pkg-apply`, as root: do the work, then record how it ended.
 fn transact(args: &[String]) -> u8 {
     if !is_root() || std::env::var_os("INVOCATION_ID").is_none() {
         say("wmde-pkg-helper: transact runs only inside its systemd unit");
         return exit::USAGE;
     }
 
+    let (code, after) = run(args);
+
+    // Atomic: a reader sees either no result or a whole one.
+    let finished = Finished { exit: code, after };
+    let path = result_path(APPLY);
+    let partial = path.with_extension("result.tmp");
+    let written = fs::write(&partial, finished.to_text())
+        .and_then(|()| fs::set_permissions(&partial, fs::Permissions::from_mode(0o644)))
+        .and_then(|()| fs::rename(&partial, &path));
+    if let Err(err) = written {
+        say(&format!("wmde-pkg-helper: {}: {err}", path.display()));
+    }
+
+    code
+}
+
+/// Remove, then install, then groups. Returns the exit code and what the user has to do
+/// afterwards.
+fn run(args: &[String]) -> (u8, Option<wmde_optional_components::After>) {
     let plan = match Plan::parse(args, true) {
         Ok(plan) => plan,
         Err(err) => {
             say(&format!("wmde-pkg-helper: {err}"));
-            return exit::USAGE;
+            return (exit::USAGE, None);
         }
     };
     let components = match components(&plan) {
         Ok(components) => components,
         Err(err) => {
             say(&format!("wmde-pkg-helper: {err}"));
-            return exit::USAGE;
+            return (exit::USAGE, None);
         }
     };
     let find = |id: &String| components.iter().find(|c| &c.id == id);
@@ -200,10 +258,10 @@ fn transact(args: &[String]) -> u8 {
         Ok(installed) => installed,
         Err(err) => {
             say(&format!("wmde-pkg-helper: {LOCAL_DB}: {err}"));
-            return exit::FAILED;
+            return (exit::FAILED, None);
         }
     };
-    let languages = languages(&std::fs::read_to_string("/etc/locale.conf").unwrap_or_default());
+    let languages = languages(&fs::read_to_string("/etc/locale.conf").unwrap_or_default());
 
     // Removal first: it never needs a fresh sync database, and a failed install then does
     // not leave a removal undone.
@@ -222,7 +280,7 @@ fn transact(args: &[String]) -> u8 {
         }
     }
     if !remove.is_empty() && !pacman(&["-Rs", "--noconfirm", "--noprogressbar"], &remove) {
-        return exit::FAILED;
+        return (exit::FAILED, None);
     }
 
     let mut install = Vec::new();
@@ -249,13 +307,13 @@ fn transact(args: &[String]) -> u8 {
             &install,
         )
     {
-        return exit::FAILED;
+        return (exit::FAILED, None);
     }
 
     if !groups.is_empty() {
         let Some(user) = plan.uid.and_then(user_name) else {
             say("wmde-pkg-helper: cannot resolve the user who asked");
-            return exit::FAILED;
+            return (exit::FAILED, None);
         };
         for group in &groups {
             let added = Command::new("gpasswd")
@@ -264,12 +322,18 @@ fn transact(args: &[String]) -> u8 {
                 .is_ok_and(|status| status.success());
             if !added {
                 say(&format!("wmde-pkg-helper: could not add {user} to {group}"));
-                return exit::FAILED;
+                return (exit::FAILED, None);
             }
         }
     }
 
-    exit::OK
+    let after = after_of(
+        plan.install
+            .iter()
+            .filter_map(find)
+            .filter_map(|component| component.after),
+    );
+    (exit::OK, after)
 }
 
 /// Run pacman with fixed options and package names after `--`.
