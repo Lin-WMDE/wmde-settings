@@ -142,6 +142,11 @@ const TOOLKIT_MIGRATION: &str = "theme-bundle-toolkit-migrated";
 const CUSTOM_THEMES_MIGRATION: &str = "theme-bundle-custom-themes-migrated";
 const CUSTOM_THEMES: [(&str, Mode); 2] =
     [("Custom Dark", Mode::Dark), ("Custom Light", Mode::Light)];
+// WMDE: the names WMDE up to 1.11 gave its built-in themes. A live theme still carrying one
+// is the built-in look, renamed in place to the system bundle that ships it now instead of
+// being saved as a Custom bundle (user decision 2026-11-25).
+const LEGACY_BUILT_INS: [(&str, &str); 2] =
+    [("wmde-dark", "WMDE Dark"), ("wmde-light", "WMDE Light")];
 const BASE: &str = "base";
 const NAME_KEY: &str = "name";
 const THEME_VERSION: u64 = <Theme as CosmicConfigEntry>::VERSION;
@@ -1321,6 +1326,14 @@ impl Store {
                 continue;
             }
             let live = read::<Theme>(&self.live_config(Part::Theme, mode)?)?;
+            if let Some((old, new)) = LEGACY_BUILT_INS.iter().find(|(old, _)| *old == live.name)
+                && installed
+                    .iter()
+                    .any(|bundle| bundle.mode == mode && bundle.name == *new)
+            {
+                self.rename_live(mode, old, new)?;
+                continue;
+            }
             if installed
                 .iter()
                 .any(|bundle| bundle.mode == mode && bundle.name == live.name)
