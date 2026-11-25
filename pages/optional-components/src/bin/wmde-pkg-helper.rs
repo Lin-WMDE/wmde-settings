@@ -367,11 +367,17 @@ fn run(args: &[String]) -> (u8, Option<wmde_optional_components::After>) {
         }
     }
 
+    // -Syu may have upgraded the kernel, mesa or the stack on the way. wmde-desktop's pacman
+    // hook lists what needs a restart in /run/wmde/reboot-required; it stays until a reboot,
+    // so it also carries an earlier upgrade the user has not rebooted after.
+    let reboot_pending =
+        fs::metadata(Path::new(RUN_DIR).join("reboot-required")).is_ok_and(|meta| meta.len() > 0);
     let after = after_of(
         plan.install
             .iter()
             .filter_map(find)
-            .filter_map(|component| component.after),
+            .filter_map(|component| component.after)
+            .chain(reboot_pending.then_some(wmde_optional_components::After::Reboot)),
     );
     (exit::OK, after)
 }

@@ -222,7 +222,7 @@ impl Page {
                     "fun.wmde.term".to_owned(),
                     format!(
                         "wmde-term -e bash -c \"sudo pacman -Syu; echo; read -r -p '{}' _\"",
-                        fl!("optional-components", "press-enter")
+                        shell_safe(&fl!("optional-components", "press-enter"))
                     ),
                 );
                 return cosmic::task::future(async move {
@@ -325,6 +325,14 @@ impl Page {
             self.installed.difference(&self.wanted).count(),
         )
     }
+}
+
+/// A translated prompt goes inside '...' inside "..." of an Exec line: drop every character
+/// that would end either quote or reach the shell, so a translation cannot break the button.
+fn shell_safe(text: &str) -> String {
+    text.chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\' | '$' | '`'))
+        .collect()
 }
 
 fn category_rank(category: &str) -> usize {
@@ -747,6 +755,15 @@ fn component_row<'a>(page: &'a Page, component: &'a Component) -> crate::pages::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompts_cannot_break_the_terminal_command() {
+        assert_eq!(shell_safe("Натисніть Enter."), "Натисніть Enter.");
+        assert_eq!(
+            shell_safe(r#"Press 'Enter' "now" $HOME `x` \"#),
+            "Press Enter now HOME x "
+        );
+    }
 
     #[test]
     fn unknown_categories_go_last() {
