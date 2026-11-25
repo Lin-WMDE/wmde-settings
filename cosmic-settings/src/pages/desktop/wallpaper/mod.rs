@@ -535,18 +535,15 @@ impl Page {
         self.config_apply_to(&context);
 
         // WMDE: one background whatever the theme mode (user decision 2026-11-25, as Windows has
-        // one): the other mode gets what this one was given, and the active theme of each mode
-        // keeps it, so its card shows the picture on the desktop.
+        // one): the other mode and its active theme get what this one was given.
         if let Err(error) = theme_bundles::mirror_background(mode) {
             tracing::warn!(
                 ?error,
                 "failed to copy the background to the other theme mode"
             );
         }
-        for mode in cosmic_theme_bundle_config::Mode::ALL {
-            if let Err(error) = theme_bundles::sync_active_background_mode(mode) {
-                tracing::warn!(?error, "failed to sync the active theme bundle background");
-            }
+        if let Err(error) = theme_bundles::sync_active_background_mode(mode) {
+            tracing::warn!(?error, "failed to sync the active theme bundle background");
         }
     }
 

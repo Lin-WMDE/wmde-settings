@@ -5,7 +5,8 @@
 use std::path::PathBuf;
 
 use cosmic_bg_config::{Context, DEFAULT_BACKGROUND, Entry, Source};
-use cosmic_config::{Config, ConfigGet, ConfigSet};
+use cosmic_config::{Config, ConfigGet, ConfigSet, CosmicConfigEntry};
+use cosmic_theme::ThemeBuilder;
 use cosmic_theme_bundle_config::{Mode, Part, Store, bundle_id};
 
 fn source(store: &Store, mode: Mode) -> Option<PathBuf> {
@@ -14,6 +15,18 @@ fn source(store: &Store, mode: Mode) -> Option<PathBuf> {
         Source::Path(path) => Some(path),
         Source::Color(_) => None,
     }
+}
+
+/// Write one mode's live background only, as something outside the store would.
+fn set_live(store: &Store, mode: Mode, path: &str) {
+    let live = Context(store.live_config(Part::Background, mode).unwrap());
+    live.0
+        .set(
+            DEFAULT_BACKGROUND,
+            Entry::new("all".into(), Source::Path(path.into())),
+        )
+        .unwrap();
+    live.set_same_on_all(true).unwrap();
 }
 
 #[test]
@@ -64,6 +77,42 @@ fn both_modes_show_the_one_background() {
             "{mode:?}"
         );
     }
+
+    // The active theme of the other mode keeps the one background too, so its card shows the
+    // picture on the desktop.
+    for (mode, builder) in [
+        (Mode::Dark, ThemeBuilder::dark()),
+        (Mode::Light, ThemeBuilder::light()),
+    ] {
+        builder
+            .write_entry(&store.live_config(Part::Builder, mode).unwrap())
+            .unwrap();
+        builder
+            .build()
+            .write_entry(&store.live_config(Part::Theme, mode).unwrap())
+            .unwrap();
+    }
+    let sea = store.save_live_as(Mode::Dark, "Sea").unwrap();
+    set_live(&store, Mode::Light, "/pictures/snow.jpg");
+    store.save_live_as(Mode::Light, "Snow").unwrap();
+    assert_eq!(
+        source(&store, Mode::Dark),
+        Some(PathBuf::from("/pictures/snow.jpg"))
+    );
+    let card = Context(store.bundle_config(&sea.slug, Part::Background).unwrap());
+    assert_eq!(
+        card.0.get::<Entry>(DEFAULT_BACKGROUND).unwrap().source,
+        Source::Path("/pictures/snow.jpg".into())
+    );
+
+    // A theme reset to its defaults gives its background back to both modes.
+    set_live(&store, Mode::Dark, "/pictures/stray.jpg");
+    assert!(store.reset_live(Mode::Light).unwrap());
+    assert_eq!(source(&store, Mode::Dark), source(&store, Mode::Light));
+    assert_ne!(
+        source(&store, Mode::Dark),
+        Some(PathBuf::from("/pictures/stray.jpg"))
+    );
 
     let _ = std::fs::remove_dir_all(&root);
 }

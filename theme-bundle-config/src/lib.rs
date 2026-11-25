@@ -621,6 +621,7 @@ impl Store {
         for other in Mode::ALL.into_iter().filter(|other| *other != mode) {
             self.write_background(&from, other)?;
         }
+        self.sync_other_backgrounds(mode);
         Ok(true)
     }
 
@@ -633,7 +634,34 @@ impl Store {
         for other in Mode::ALL.into_iter().filter(|other| *other != from) {
             written |= self.write_background(&source, other)?;
         }
+        self.sync_other_backgrounds(from);
         Ok(written)
+    }
+
+    /// WMDE: the active bundle of every mode other than `mode` takes the live background it was
+    /// just given, so its card shows the picture on the desktop. A mode whose look no bundle
+    /// wears is left alone rather than saved as a new bundle. A failure is only logged: the
+    /// desktop has its background already.
+    fn sync_other_backgrounds(&self, mode: Mode) {
+        for other in Mode::ALL.into_iter().filter(|other| *other != mode) {
+            let synced = self.find_active(other).and_then(|active| match active {
+                Some(bundle)
+                    if !self
+                        .live_matches(other, &bundle.slug, &[Part::Background])
+                        .unwrap_or(false) =>
+                {
+                    self.sync_bundle_background(&bundle, other)
+                }
+                _ => Ok(()),
+            });
+            if let Err(error) = synced {
+                tracing::warn!(
+                    ?error,
+                    ?other,
+                    "failed to keep the background in the active theme of the other mode"
+                );
+            }
+        }
     }
 
     /// Write the background `from` holds into the live config of `mode`. False when `from` has
@@ -1006,7 +1034,10 @@ impl Store {
         };
         self.write_live_look(mode, builder, theme.name)?;
 
-        self.reset_live_background(&background_config, mode)?;
+        // WMDE: the other mode shows the background the reset brought back as well.
+        if self.reset_live_background(&background_config, mode)? {
+            self.mirror_background(mode)?;
+        }
         if let Some(bundle) = worn {
             self.sync_bundle(&bundle, mode)?;
         }
