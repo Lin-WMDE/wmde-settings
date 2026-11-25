@@ -115,7 +115,7 @@ impl Default for Page {
                     error!(?err, "Failed to read config 'decoration_preference'")
                 }
             })
-            .unwrap_or(DecorationPreference::ServerSide);
+            .unwrap_or_else(|_| CosmicCompConfig::default().decoration_preference);
 
         Page {
             // WMDE: only the Start menu or nothing. The workspaces overview and the app
@@ -287,6 +287,10 @@ impl page::Page<crate::pages::Message> for Page {
 
 impl page::AutoBind<crate::pages::Message> for Page {}
 
+/// WMDE: every window of the stack draws its own frame, and the compositor defaults to
+/// client-side decorations. The "system window headers" toggle stays hidden.
+const SHOW_DECORATION_PREFERENCE: bool = false;
+
 pub fn window_management() -> Section<crate::pages::Message> {
     crate::slab!(descriptions {
         super_key = fl!("super-key");
@@ -324,7 +328,7 @@ pub fn window_management() -> Section<crate::pages::Message> {
                             Message::SetEdgeSnapThreshold(if is_enabled { 10 } else { 0 })
                         }),
                 )
-                .add(
+                .add_maybe(SHOW_DECORATION_PREFERENCE.then(|| {
                     settings::item::builder(&descriptions[decoration_preference])
                         .description(&descriptions[decoration_preference_desc])
                         .toggler(
@@ -336,8 +340,8 @@ pub fn window_management() -> Section<crate::pages::Message> {
                                     DecorationPreference::ClientSide
                                 })
                             },
-                        ),
-                )
+                        )
+                }))
                 .apply(Element::from)
                 .map(crate::pages::Message::WindowManagement)
         })
