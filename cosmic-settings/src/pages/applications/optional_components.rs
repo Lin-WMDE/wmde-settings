@@ -8,9 +8,10 @@
 //! `wmde-pkg-helper` does the work through pkexec. Both share the
 //! `wmde-optional-components` crate.
 //!
-//! Arch does not support partial upgrades, so the page never refreshes the sync database.
-//! It asks `checkupdates` (no root, the system database untouched) and refuses to install
-//! while updates are pending. Removing stays possible: it needs no fresh database.
+//! Arch does not support partial upgrades. The page asks `checkupdates` (no root, the
+//! system database untouched) and refuses to install while updates are pending; the helper
+//! then installs with `-Syu`, which on an up-to-date system only refreshes the database.
+//! Removing stays possible while updates are pending: it needs no fresh database.
 
 use cosmic::Task;
 use cosmic::iced::{Alignment, Length};
@@ -18,7 +19,7 @@ use cosmic::widget::{self, button, icon, settings, text};
 use cosmic_settings_page::{self as page, Section, section};
 use slotmap::SlotMap;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 use wmde_optional_components::{self as components, After, Component, Finished, after_of, resolve};
 
@@ -99,6 +100,9 @@ pub enum Outcome {
     Failed(String),
 }
 
+// The flags are independent facts (loaded, a check running, an own apply, a foreign one),
+// not a state machine squeezed into booleans.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, Default)]
 pub struct Page {
     entity: page::Entity,
@@ -110,6 +114,9 @@ pub struct Page {
     /// What the boxes show; differs from `installed` until "Apply".
     wanted: BTreeSet<String>,
     updates: Updates,
+    /// A `checkupdates` run is in flight. It is never aborted: a killed run leaves its
+    /// temporary database locked, and a second run beside it fails on that lock.
+    checking: bool,
     /// This page's own pkexec call is running.
     applying: bool,
     /// A transaction this Settings did not start is running (the window was reopened).
@@ -144,14 +151,16 @@ impl page::Page<crate::pages::Message> for Page {
         }
 
         self.languages = freedesktop_desktop_entry::get_languages_from_env();
-        self.updates = Updates::Checking;
 
-        // Search enters every matching page on each keystroke, so the work is abortable and
-        // the blocking part goes to the blocking pool.
-        let (task, handle) =
-            Task::batch([load(), check_updates(), probe(self.outcome.is_none())]).abortable();
+        // Search can enter the page as well, so this work is abortable and its blocking part
+        // goes to the blocking pool. A second entry replaces the first one's work.
+        if let Some(handle) = self.on_enter_handle.take() {
+            handle.abort();
+        }
+        let (task, handle) = Task::batch([load(), probe(self.outcome.is_none())]).abortable();
         self.on_enter_handle = Some(handle);
-        task
+
+        Task::batch([task, self.start_check()])
     }
 
     fn on_leave(&mut self) -> Task<crate::pages::Message> {
@@ -179,25 +188,42 @@ impl Page {
                     )
                 });
 
+                // Keep what the user has already changed and not applied; follow the disk for
+                // everything else.
+                let checked: BTreeSet<String> =
+                    self.wanted.difference(&self.installed).cloned().collect();
+                let unchecked: BTreeSet<String> =
+                    self.installed.difference(&self.wanted).cloned().collect();
+                self.wanted = installed
+                    .union(&checked)
+                    .filter(|id| !unchecked.contains(*id))
+                    .filter(|id| components.iter().any(|c| &c.id == *id))
+                    .cloned()
+                    .collect();
+
                 self.components = components;
-                self.wanted.clone_from(&installed);
                 self.installed = installed;
                 self.loaded = true;
             }
 
-            Message::Updates(updates) => self.updates = updates,
-
-            Message::CheckUpdates => {
-                self.updates = Updates::Checking;
-                return check_updates().map(Into::into);
+            Message::Updates(updates) => {
+                self.checking = false;
+                self.updates = updates;
             }
+
+            Message::CheckUpdates => return self.start_check().map(Into::into),
 
             Message::UpdateSystem => {
                 // The terminal shows pacman's questions and takes the password itself;
                 // "Check again" picks up the result.
+                // The terminal closes with its program, so the shell waits for Enter: pacman's
+                // last words stay readable.
                 let executable = cosmic_launch::CustomExecutable::new(
                     "fun.wmde.term".to_owned(),
-                    "wmde-term -e sudo pacman -Syu".to_owned(),
+                    format!(
+                        "wmde-term -e bash -c \"sudo pacman -Syu; echo; read -r -p '{}' _\"",
+                        fl!("optional-components", "press-enter")
+                    ),
                 );
                 return cosmic::task::future(async move {
                     if let Err(why) = cosmic_launch::Launcher::new(&executable)
@@ -246,7 +272,9 @@ impl Page {
             Message::Applied(outcome) => {
                 self.applying = false;
                 self.outcome = Some(outcome);
-                // Whatever happened, the boxes have to show what is installed now.
+                // Whatever happened, the boxes have to show what is installed now, without
+                // the choices that were just applied (or failed).
+                self.wanted.clone_from(&self.installed);
                 return load().map(Into::into);
             }
 
@@ -263,11 +291,22 @@ impl Page {
             Message::Recovered(outcome) => {
                 self.watching = false;
                 self.outcome = Some(outcome);
+                self.wanted.clone_from(&self.installed);
                 return load().map(Into::into);
             }
         }
 
         Task::none()
+    }
+
+    /// Start `checkupdates` unless one is already running.
+    fn start_check(&mut self) -> Task<crate::pages::Message> {
+        if self.checking {
+            return Task::none();
+        }
+        self.checking = true;
+        self.updates = Updates::Checking;
+        check_updates()
     }
 
     fn busy(&self) -> bool {
@@ -295,31 +334,16 @@ fn category_rank(category: &str) -> usize {
         .unwrap_or(CATEGORIES.len())
 }
 
-/// System data directories only. A description under `~/.local/share` would show a box
-/// the root helper refuses to act on, since it reads only `/usr/share`.
-fn system_data_dirs() -> Vec<PathBuf> {
-    let dirs = std::env::var_os("XDG_DATA_DIRS")
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    std::env::split_paths(&dirs).collect()
-}
-
 impl Loaded {
     fn read() -> Self {
-        let mut seen = BTreeSet::new();
+        // Only the directory the root helper reads. Anything else on the XDG path (a
+        // user-writable Flatpak export, /usr/local) could show a box the helper refuses.
         let mut found = Vec::new();
-
-        for dir in system_data_dirs() {
-            for result in components::load_dir(&dir.join(components::SUBDIR)) {
-                match result {
-                    Ok(component) => {
-                        if seen.insert(component.id.clone()) {
-                            found.push(component);
-                        }
-                    }
-                    Err((path, err)) => {
-                        tracing::warn!(?path, %err, "skipping an optional component description");
-                    }
+        for result in components::load_dir(Path::new(components::SYSTEM_DIR)) {
+            match result {
+                Ok(component) => found.push(component),
+                Err((path, err)) => {
+                    tracing::warn!(?path, %err, "skipping an optional component description");
                 }
             }
         }
@@ -446,6 +470,15 @@ fn watch() -> Task<crate::pages::Message> {
 }
 
 async fn run_helper(remove: Vec<String>, install: Vec<String>, after: Option<After>) -> Outcome {
+    // pkexec answers 127 for a missing program as for a refusal; say which it is.
+    if !Path::new(components::HELPER_PATH).exists() {
+        tracing::error!(
+            path = components::HELPER_PATH,
+            "the pacman helper is not installed"
+        );
+        return Outcome::Failed(format!("{} is not installed", components::HELPER_PATH));
+    }
+
     let mut command = tokio::process::Command::new("pkexec");
     command.arg(components::HELPER_PATH).arg("apply");
     if !remove.is_empty() {

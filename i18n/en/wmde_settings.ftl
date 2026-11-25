@@ -1258,6 +1258,7 @@ optional-components = Optional components
     .checking = Checking for updates...
     .pending = Update the system first. Updates available: { $count }. Components can be installed once the system is up to date.
     .update = Update
+    .press-enter = Press Enter to close the window.
     .check-again = Check again
     .check-failed = Could not check for updates. Check the network connection.
     .done = The changes have been applied.

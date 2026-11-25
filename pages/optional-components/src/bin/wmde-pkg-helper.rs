@@ -24,13 +24,14 @@
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::process::{Command, ExitCode};
 use wmde_optional_components::{
     APPLY, Component, DB_LOCK, Finished, LOCAL_DB, Plan, RUN_DIR, SYSTEM_DIR, UNIT_PREFIX,
-    after_of, exit, installed_names, langpack_candidates, languages, load, log_path, nvidia_lib32,
-    result_path, unit,
+    after_of, exit, installed_names, langpack_candidates, languages, load, lock_path, log_path,
+    nvidia_lib32, result_path, unit,
 };
 
 const USAGE: &str = "usage: wmde-pkg-helper apply [--remove ID...] [--install ID...]";
@@ -92,11 +93,33 @@ fn busy() -> bool {
         .is_ok_and(|output| !output.stdout.trim_ascii().is_empty())
 }
 
-/// `/run/wmde` (0755), an empty `apply.log` (0644) and no stale `apply.result`.
-fn prepare_run_dir() -> std::io::Result<()> {
+/// `/run/wmde` (0755) and its exclusive lock, taken without waiting. `None` when another
+/// request holds it. The lock lasts as long as the returned file.
+fn take_lock() -> std::io::Result<Option<fs::File>> {
     fs::create_dir_all(RUN_DIR)?;
     fs::set_permissions(RUN_DIR, fs::Permissions::from_mode(0o755))?;
 
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o644)
+        .open(lock_path())?;
+    // SAFETY: the descriptor belongs to `file`, which outlives the call.
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc == 0 {
+        return Ok(Some(file));
+    }
+    let err = std::io::Error::last_os_error();
+    if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
+        Ok(None)
+    } else {
+        Err(err)
+    }
+}
+
+/// An empty `apply.log` (0644) and no stale `apply.result`. Only under the lock.
+fn prepare_run_dir() -> std::io::Result<()> {
     let log = log_path(APPLY);
     OpenOptions::new()
         .write(true)
@@ -138,6 +161,21 @@ fn apply(args: &[String]) -> u8 {
         return exit::USAGE;
     }
 
+    // The lock first, then the checks: between two requests only one gets this far.
+    let _lock = match take_lock() {
+        Ok(Some(lock)) => lock,
+        Ok(None) => {
+            say("wmde-pkg-helper: another request is being applied");
+            return exit::BUSY;
+        }
+        Err(err) => {
+            say(&format!(
+                "wmde-pkg-helper: {}: {err}",
+                lock_path().display()
+            ));
+            return exit::FAILED;
+        }
+    };
     if busy() {
         say("wmde-pkg-helper: the package database is in use by another program");
         return exit::BUSY;
@@ -299,11 +337,13 @@ fn run(args: &[String]) -> (u8, Option<wmde_optional_components::After>) {
         }
         groups.extend(component.groups.iter().cloned());
     }
-    // No -y: a refresh without the matching upgrade is how partial upgrades happen.
-    // Settings refuses to install while updates are pending.
+    // -Syu with the targets, the only way Arch supports: a bare -S takes package versions
+    // from the database of the last upgrade, which the mirrors may no longer have (404).
+    // Settings refuses to install while updates are pending, so the upgrade part is empty
+    // unless one landed in between, and then it goes in whole rather than partly.
     if !install.is_empty()
         && !pacman(
-            &["-S", "--needed", "--noconfirm", "--noprogressbar"],
+            &["-Syu", "--needed", "--noconfirm", "--noprogressbar"],
             &install,
         )
     {

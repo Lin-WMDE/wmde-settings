@@ -20,11 +20,9 @@ use std::path::{Path, PathBuf};
 /// are optional. The same shape as the applet settings schemas.
 pub type L10n = HashMap<String, String>;
 
-/// Directory under each XDG data directory that holds the description files.
-pub const SUBDIR: &str = "wmde/optional-components";
-
-/// The only directory the root helper reads. A copy under `~/.local/share` may shadow a
-/// description for the page, but it must never decide what root installs.
+/// The descriptions. The page and the root helper both read this directory and nothing
+/// else on the XDG path: a user-writable copy must never decide what root installs, and a
+/// box the helper would refuse must not be shown.
 pub const SYSTEM_DIR: &str = "/usr/share/wmde/optional-components";
 
 /// Meta-package name prefix: the component `gimp` is the package `wmde-component-gimp`.
@@ -67,6 +65,13 @@ pub fn log_path(verb: &str) -> PathBuf {
 #[must_use]
 pub fn result_path(verb: &str) -> PathBuf {
     Path::new(RUN_DIR).join(format!("{verb}.result"))
+}
+
+/// `/run/wmde/pkg.lock`: every verb holds it exclusively from its checks until its unit
+/// ends, so two requests cannot both pass the checks and then clobber each other's log.
+#[must_use]
+pub fn lock_path() -> PathBuf {
+    Path::new(RUN_DIR).join("pkg.lock")
 }
 
 /// Description format version this build understands.
@@ -375,8 +380,9 @@ pub fn installed_components(names: &BTreeSet<String>) -> BTreeSet<String> {
 }
 
 /// The system's languages as language-pack suffixes, from `/etc/locale.conf`: `LANG` and
-/// every `LC_*`, `uk_UA.UTF-8` -> `uk-ua`, deduplicated. The installer's `langpacks` script
-/// does the same with sed; the two have to agree.
+/// every `LC_*`, `uk_UA.UTF-8` -> `uk-ua`, deduplicated. Everything the installer's
+/// `langpacks` script (sed) accepts gives the same result here; this also takes quoted
+/// values and surrounding blanks, which the script skips.
 #[must_use]
 pub fn languages(locale_conf: &str) -> Vec<String> {
     let mut found = BTreeSet::new();

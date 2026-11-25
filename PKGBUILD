@@ -35,10 +35,10 @@ conflicts=('wmde-sysinfo')
 # Optional components (Applications > Optional components): checkupdates comes from
 # pacman-contrib and needs fakeroot (an optional dependency there, required here); pkexec
 # from polkit starts /usr/lib/wmde/wmde-pkg-helper, which runs pacman in a transient unit
-# (systemd-run) under systemd-inhibit.
+# (systemd-run) under systemd-inhibit. "Update" opens wmde-term with sudo pacman -Syu.
 depends=('glibc' 'gcc-libs' 'wayland' 'libxkbcommon' 'libinput' 'udev'
          'pipewire' 'libpulse' 'fontconfig' 'expat' 'dav1d' 'hwdata'
-         'hicolor-icon-theme' 'pacman-contrib' 'fakeroot' 'polkit' 'systemd')
+         'hicolor-icon-theme' 'pacman-contrib' 'fakeroot' 'polkit' 'systemd' 'sudo')
 # Sibling WMDE forks consumed as local path/patch crates at build time; runtime
 # integration (daemon, panel, comp) is provided by their own packages.
 makedepends=('rust' 'cargo' 'just' 'git' 'clang' 'lld' 'pkgconf' 'dav1d'
