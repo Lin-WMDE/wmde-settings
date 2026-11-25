@@ -208,6 +208,9 @@ impl From<Message> for crate::pages::Message {
     }
 }
 
+/// WMDE: whether the frosted glass section is shown on the Appearance page.
+const SHOW_FROSTED_GLASS: bool = false;
+
 impl Page {
     #[allow(clippy::too_many_lines)]
     pub fn update(&mut self, message: Message) -> Task<app::Message> {
@@ -890,7 +893,7 @@ impl page::Page<crate::pages::Message> for Page {
         &self,
         sections: &mut SlotMap<section::Entity, Section<crate::pages::Message>>,
     ) -> Option<page::Content> {
-        Some(vec![
+        let mut content = vec![
             sections.insert(mode_and_auto::section()),
             sections.insert(theme_bundles::section(
                 cosmic_theme_bundle_config::Mode::Dark,
@@ -899,10 +902,15 @@ impl page::Page<crate::pages::Message> for Page {
                 cosmic_theme_bundle_config::Mode::Light,
             )),
             sections.insert(interface_density()),
-            sections.insert(frosted::section()),
             sections.insert(window_management()),
             sections.insert(toolkit_theming()),
-        ])
+        ];
+        // WMDE: frosted glass stays off (wmde-themes ships every frosted_* key false), and
+        // its section is hidden.
+        if SHOW_FROSTED_GLASS {
+            content.insert(4, sections.insert(frosted::section()));
+        }
+        Some(content)
     }
 
     fn info(&self) -> page::Info {
