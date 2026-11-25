@@ -8684,6 +8684,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wmde-optional-components"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "wmde-settings"
 version = "1.12.0"
 dependencies = [
@@ -8766,6 +8775,7 @@ dependencies = [
  "which",
  "wmde-bg-config",
  "wmde-hardware",
+ "wmde-optional-components",
  "xdgen",
  "xkb-data",
  "xkeysym",

@@ -1,0 +1,20 @@
+[package]
+name = "wmde-optional-components"
+version = "0.1.0"
+edition = "2024"
+rust-version.workspace = true
+license = "GPL-3.0-only"
+description = "Optional components for WMDE Settings: description files and the root helper that installs them"
+publish = false
+
+# The helper runs as root through pkexec, so this crate stays small on purpose: no
+# libcosmic, no async runtime, nothing that is not needed to read a description file and
+# start pacman.
+[dependencies]
+libc = "0.2"
+ron.workspace = true
+serde.workspace = true
+
+[[bin]]
+name = "wmde-pkg-helper"
+path = "src/bin/wmde-pkg-helper.rs"

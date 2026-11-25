@@ -14,6 +14,12 @@ metainfo-dst := usrdir / 'share' / 'metainfo' / appid + '.metainfo.xml'
 polkit-actions-dst := usrdir / 'share' / 'polkit-1' / 'actions'
 policy-users-dst := polkit-actions-dst / appid + '.Users.policy'
 polkit-rules-dst := usrdir / 'share' / 'polkit-1' / 'rules.d' / 'wmde-settings.rules'
+# WMDE: the root helper for pacman (optional components, later the system update). Run by
+# pkexec, never by a person, so it lives under lib and not on anyone's PATH. The policy
+# names this exact path.
+helper := 'wmde-pkg-helper'
+helper-dst := usrdir / 'lib' / 'wmde' / helper
+policy-packages-dst := polkit-actions-dst / appid + '.Packages.policy'
 
 import 'cargo.just'
 
@@ -26,7 +32,9 @@ install:
     install -Dm0644 {{'resources' / appid + '.metainfo.xml'}} {{metainfo-dst}}
     install -Dm0644 {{'resources' / 'polkit-1' / 'rules.d' / 'wmde-settings.rules'}} {{polkit-rules-dst}}
     install -Dm0644 {{'resources' / 'polkit-1' / 'actions' / appid + '.Users.policy'}} {{policy-users-dst}}
+    install -Dm0644 {{'resources' / 'polkit-1' / 'actions' / appid + '.Packages.policy'}} {{policy-packages-dst}}
     install -Dm0755 {{cargo-target-dir / 'release' / name}} {{bin-dst}}
+    install -Dm0755 {{cargo-target-dir / 'release' / helper}} {{helper-dst}}
     cd target/xdgen && find * -type f -exec install -Dm0644 '{}' '{{appdir}}/{}' \;
     cd resources/default_schema && find * -type f -exec install -Dm0644 '{}' '{{default-schema-target}}/{}' \;
     cd resources/icons && find * -type f -exec install -Dm0644 '{}' '{{iconsdir}}/{}' \;
@@ -34,9 +42,14 @@ install:
 # Uninstalls everything (requires same arguments as given to install)
 uninstall:
     rm {{bin-dst}} {{metainfo-dst}} {{polkit-rules-dst}} {{policy-users-dst}}
+    rm {{helper-dst}} {{policy-packages-dst}}
     cd target/xdgen && find * -type f -exec rm '{{appdir}}/{}' \;
     cd resources/default_schema && find * -type f -exec rm '{{default-schema-target}}/{}' \;
     cd resources/icons && find * -type f -exec rm '{{iconsdir}}/{}' \;
+
+# WMDE: the helper is its own crate outside default-members, so build-release skips it.
+build-helper *args:
+    cargo build --release -p wmde-optional-components --bin {{helper}} {{args}}
 
 heaptrack *args:
     #!/usr/bin/env bash

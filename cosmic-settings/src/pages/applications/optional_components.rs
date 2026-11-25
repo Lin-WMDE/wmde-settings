@@ -1,0 +1,657 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! WMDE: Applications > Optional components ("Додаткові компоненти").
+//!
+//! A short curated list of programs and system parts, installed or removed in one click.
+//! Each component is a meta-package `wmde-component-<id>`; a checked box means it is
+//! installed. The descriptions come from the `wmde-components` package. The root helper
+//! `wmde-pkg-helper` does the work through pkexec. Both share the
+//! `wmde-optional-components` crate.
+//!
+//! Arch does not support partial upgrades, so the page never refreshes the sync database.
+//! It asks `checkupdates` (no root, the system database untouched) and refuses to install
+//! while updates are pending. Removing stays possible: it needs no fresh database.
+
+use cosmic::Task;
+use cosmic::iced::{Alignment, Length};
+use cosmic::widget::{self, button, icon, settings, text};
+use cosmic_settings_page::{self as page, Section, section};
+use slotmap::SlotMap;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use wmde_optional_components::{self as components, After, Component, resolve};
+
+/// Category ids in the order the page lists them. Anything else goes last, as "Other".
+const CATEGORIES: [&str; 9] = [
+    "system",
+    "browsers",
+    "office",
+    "messengers",
+    "graphics",
+    "media",
+    "3d",
+    "network",
+    "games",
+];
+
+/// How many lines of the helper's output an error shows.
+const ERROR_LINES: usize = 15;
+
+#[derive(Clone, Debug)]
+pub enum Message {
+    Loaded(Box<Loaded>),
+    Updates(Updates),
+    CheckUpdates,
+    UpdateSystem,
+    Toggle(String, bool),
+    Apply,
+    Applied(Outcome),
+}
+
+impl From<Message> for crate::app::Message {
+    fn from(message: Message) -> Self {
+        crate::pages::Message::OptionalComponents(message).into()
+    }
+}
+
+impl From<Message> for crate::pages::Message {
+    fn from(message: Message) -> Self {
+        crate::pages::Message::OptionalComponents(message)
+    }
+}
+
+/// What the disk says: the descriptions and which components are installed.
+#[derive(Clone, Debug, Default)]
+pub struct Loaded {
+    components: Vec<Component>,
+    installed: BTreeSet<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Updates {
+    #[default]
+    Checking,
+    UpToDate,
+    Pending(usize),
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+pub enum Outcome {
+    Done(Option<After>),
+    /// The password dialog was dismissed: nothing to report.
+    Cancelled,
+    NotAuthorized,
+    Busy,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Page {
+    entity: page::Entity,
+    on_enter_handle: Option<cosmic::iced::task::Handle>,
+    languages: Vec<String>,
+    loaded: bool,
+    components: Vec<Component>,
+    installed: BTreeSet<String>,
+    /// What the boxes show; differs from `installed` until "Apply".
+    wanted: BTreeSet<String>,
+    updates: Updates,
+    applying: bool,
+    outcome: Option<Outcome>,
+}
+
+impl page::AutoBind<crate::pages::Message> for Page {}
+
+impl page::Page<crate::pages::Message> for Page {
+    fn set_id(&mut self, entity: page::Entity) {
+        self.entity = entity;
+    }
+
+    fn info(&self) -> page::Info {
+        page::Info::new("optional-components", "system-software-install-symbolic")
+            .title(fl!("optional-components"))
+            .description(fl!("optional-components", "desc"))
+    }
+
+    fn content(
+        &self,
+        sections: &mut SlotMap<section::Entity, Section<crate::pages::Message>>,
+    ) -> Option<page::Content> {
+        Some(vec![sections.insert(status()), sections.insert(list())])
+    }
+
+    fn on_enter(&mut self) -> Task<crate::pages::Message> {
+        // An apply in flight owns the state, and its result reloads the list.
+        if self.applying {
+            return Task::none();
+        }
+
+        self.languages = freedesktop_desktop_entry::get_languages_from_env();
+        self.updates = Updates::Checking;
+
+        // Search enters every matching page on each keystroke, so the work is abortable and
+        // the blocking part goes to the blocking pool.
+        let (task, handle) = Task::batch([load(), check_updates()]).abortable();
+        self.on_enter_handle = Some(handle);
+        task
+    }
+
+    fn on_leave(&mut self) -> Task<crate::pages::Message> {
+        if let Some(handle) = self.on_enter_handle.take() {
+            handle.abort();
+        }
+
+        Task::none()
+    }
+}
+
+impl Page {
+    pub fn update(&mut self, message: Message) -> Task<crate::app::Message> {
+        match message {
+            Message::Loaded(loaded) => {
+                let Loaded {
+                    mut components,
+                    installed,
+                } = *loaded;
+                let languages = &self.languages;
+                components.sort_by_cached_key(|c| {
+                    (
+                        category_rank(&c.category),
+                        resolve(&c.name, languages).to_lowercase(),
+                    )
+                });
+
+                self.components = components;
+                self.wanted.clone_from(&installed);
+                self.installed = installed;
+                self.loaded = true;
+            }
+
+            Message::Updates(updates) => self.updates = updates,
+
+            Message::CheckUpdates => {
+                self.updates = Updates::Checking;
+                return check_updates().map(Into::into);
+            }
+
+            Message::UpdateSystem => {
+                // The terminal shows pacman's questions and takes the password itself;
+                // "Check again" picks up the result.
+                let executable = cosmic_launch::CustomExecutable::new(
+                    "fun.wmde.term".to_owned(),
+                    "wmde-term -e sudo pacman -Syu".to_owned(),
+                );
+                return cosmic::task::future(async move {
+                    if let Err(why) = cosmic_launch::Launcher::new(&executable)
+                        .spawn_detached(&[] as &[&str])
+                        .await
+                    {
+                        tracing::error!(?why, "failed to open the terminal for the system update");
+                    }
+                    crate::app::Message::None
+                });
+            }
+
+            Message::Toggle(id, on) => {
+                if on {
+                    self.wanted.insert(id);
+                } else {
+                    self.wanted.remove(&id);
+                }
+            }
+
+            Message::Apply => {
+                let install: Vec<String> =
+                    self.wanted.difference(&self.installed).cloned().collect();
+                let remove: Vec<String> =
+                    self.installed.difference(&self.wanted).cloned().collect();
+
+                if !self.can_apply(&install, &remove) {
+                    return Task::none();
+                }
+
+                let after = after_of(
+                    self.components
+                        .iter()
+                        .filter(|c| install.contains(&c.id))
+                        .filter_map(|c| c.after),
+                );
+
+                self.applying = true;
+                self.outcome = None;
+                return cosmic::task::future(async move {
+                    let outcome = run_helper(remove, install, after).await;
+                    crate::app::Message::from(Message::Applied(outcome))
+                });
+            }
+
+            Message::Applied(outcome) => {
+                self.applying = false;
+                self.outcome = Some(outcome);
+                // Whatever happened, the boxes have to show what is installed now.
+                return load().map(Into::into);
+            }
+        }
+
+        Task::none()
+    }
+
+    fn can_apply(&self, install: &[String], remove: &[String]) -> bool {
+        !self.applying
+            && (!install.is_empty() || !remove.is_empty())
+            && (install.is_empty() || self.updates == Updates::UpToDate)
+    }
+
+    fn pending_changes(&self) -> (usize, usize) {
+        (
+            self.wanted.difference(&self.installed).count(),
+            self.installed.difference(&self.wanted).count(),
+        )
+    }
+}
+
+/// The strongest "after" among the components being installed: a reboot covers a relogin.
+fn after_of(afters: impl Iterator<Item = After>) -> Option<After> {
+    afters.fold(None, |found, after| match (found, after) {
+        (Some(After::Reboot), _) | (_, After::Reboot) => Some(After::Reboot),
+        _ => Some(After::Relogin),
+    })
+}
+
+fn category_rank(category: &str) -> usize {
+    CATEGORIES
+        .iter()
+        .position(|known| *known == category)
+        .unwrap_or(CATEGORIES.len())
+}
+
+/// System data directories only. A description under `~/.local/share` would show a box
+/// the root helper refuses to act on, since it reads only `/usr/share`.
+fn system_data_dirs() -> Vec<PathBuf> {
+    let dirs = std::env::var_os("XDG_DATA_DIRS")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    std::env::split_paths(&dirs).collect()
+}
+
+impl Loaded {
+    fn read() -> Self {
+        let mut seen = BTreeSet::new();
+        let mut found = Vec::new();
+
+        for dir in system_data_dirs() {
+            for result in components::load_dir(&dir.join(components::SUBDIR)) {
+                match result {
+                    Ok(component) => {
+                        if seen.insert(component.id.clone()) {
+                            found.push(component);
+                        }
+                    }
+                    Err((path, err)) => {
+                        tracing::warn!(?path, %err, "skipping an optional component description");
+                    }
+                }
+            }
+        }
+
+        let installed = match components::installed_names(Path::new(components::LOCAL_DB)) {
+            Ok(names) => components::installed_components(&names),
+            Err(err) => {
+                tracing::error!(%err, "cannot read the pacman database");
+                BTreeSet::new()
+            }
+        };
+
+        Self {
+            components: found,
+            installed,
+        }
+    }
+}
+
+fn load() -> Task<crate::pages::Message> {
+    Task::future(async move {
+        let loaded = tokio::task::spawn_blocking(Loaded::read)
+            .await
+            .unwrap_or_default();
+        Message::Loaded(Box::new(loaded)).into()
+    })
+}
+
+fn check_updates() -> Task<crate::pages::Message> {
+    Task::future(async move {
+        let updates = match tokio::process::Command::new("checkupdates").output().await {
+            // 0: updates listed on stdout, 2: none, anything else: it could not tell.
+            Ok(output) => match output.status.code() {
+                Some(0) => match String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .count()
+                {
+                    0 => Updates::UpToDate,
+                    count => Updates::Pending(count),
+                },
+                Some(2) => Updates::UpToDate,
+                _ => {
+                    tracing::warn!(
+                        status = %output.status,
+                        stderr = %String::from_utf8_lossy(&output.stderr).trim(),
+                        "checkupdates failed"
+                    );
+                    Updates::Failed
+                }
+            },
+            Err(err) => {
+                tracing::error!(%err, "cannot run checkupdates");
+                Updates::Failed
+            }
+        };
+        Message::Updates(updates).into()
+    })
+}
+
+async fn run_helper(remove: Vec<String>, install: Vec<String>, after: Option<After>) -> Outcome {
+    let mut command = tokio::process::Command::new("pkexec");
+    command.arg(components::HELPER_PATH).arg("apply");
+    if !remove.is_empty() {
+        command.arg("--remove").args(&remove);
+    }
+    if !install.is_empty() {
+        command.arg("--install").args(&install);
+    }
+
+    let output = match command.output().await {
+        Ok(output) => output,
+        Err(err) => {
+            tracing::error!(%err, "cannot run pkexec");
+            return Outcome::Failed(err.to_string());
+        }
+    };
+
+    match output.status.code() {
+        Some(0) => Outcome::Done(after),
+        // pkexec: 126 is a dismissed dialog, 127 a refusal or a missing helper.
+        Some(126) => Outcome::Cancelled,
+        Some(127) => Outcome::NotAuthorized,
+        Some(code) if code == i32::from(components::exit::BUSY) => Outcome::Busy,
+        _ => {
+            // stderr: the helper's own words; stdout: the tail of pacman's journal.
+            let log = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stderr).trim(),
+                String::from_utf8_lossy(&output.stdout).trim()
+            );
+            tracing::error!(status = %output.status, %log, "optional components: the helper failed");
+            let lines: Vec<&str> = log.trim().lines().collect();
+            Outcome::Failed(lines[lines.len().saturating_sub(ERROR_LINES)..].join("\n"))
+        }
+    }
+}
+
+// ------------------------------------------------------------------ status
+
+fn status() -> Section<crate::pages::Message> {
+    crate::slab!(descriptions {
+        checking = fl!("optional-components", "checking");
+        update_system = fl!("optional-components", "update");
+        check_again = fl!("optional-components", "check-again");
+        check_failed = fl!("optional-components", "check-failed");
+        applying = fl!("optional-components", "applying");
+        apply_label = fl!("optional-components", "apply");
+        done = fl!("optional-components", "done");
+        relogin = fl!("optional-components", "relogin");
+        reboot = fl!("optional-components", "reboot");
+        busy = fl!("optional-components", "busy");
+        failed = fl!("optional-components", "failed");
+        not_authorized = fl!("optional-components", "not-authorized");
+    });
+
+    Section::default()
+        .title(fl!("optional-components"))
+        .descriptions(descriptions)
+        .view::<Page>(move |_binder, page, section| {
+            let desc = &section.descriptions;
+            let cosmic::cosmic_theme::Spacing {
+                space_xs, space_s, ..
+            } = cosmic::theme::spacing();
+
+            let mut view = widget::column::with_capacity(3).spacing(space_s);
+
+            // What blocks or is happening right now.
+            let notice: Option<crate::pages::Element<'_>> = if page.applying {
+                Some(with_spinner(&desc[applying]))
+            } else {
+                match page.updates {
+                    Updates::Checking => Some(with_spinner(&desc[checking])),
+                    Updates::UpToDate => None,
+                    Updates::Pending(count) => Some(
+                        widget::row::with_capacity(3)
+                            .spacing(space_xs)
+                            .align_y(Alignment::Center)
+                            .push(
+                                text::body(fl!("optional-components", "pending", count = count))
+                                    .width(Length::Fill),
+                            )
+                            .push(
+                                button::standard(&desc[check_again])
+                                    .on_press(Message::CheckUpdates.into()),
+                            )
+                            .push(
+                                button::suggested(&desc[update_system])
+                                    .on_press(Message::UpdateSystem.into()),
+                            )
+                            .into(),
+                    ),
+                    Updates::Failed => Some(
+                        widget::row::with_capacity(2)
+                            .spacing(space_xs)
+                            .align_y(Alignment::Center)
+                            .push(text::body(&desc[check_failed]).width(Length::Fill))
+                            .push(
+                                button::standard(&desc[check_again])
+                                    .on_press(Message::CheckUpdates.into()),
+                            )
+                            .into(),
+                    ),
+                }
+            };
+            if let Some(notice) = notice {
+                view = view.push(settings::section().add(notice));
+            }
+
+            // How the last apply ended.
+            let outcome: Option<crate::pages::Element<'_>> = match &page.outcome {
+                None | Some(Outcome::Cancelled) => None,
+                Some(Outcome::Done(after)) => {
+                    let mut lines = widget::column::with_capacity(2).push(text::body(&desc[done]));
+                    match after {
+                        Some(After::Relogin) => lines = lines.push(text::body(&desc[relogin])),
+                        Some(After::Reboot) => lines = lines.push(text::body(&desc[reboot])),
+                        None => {}
+                    }
+                    Some(lines.into())
+                }
+                Some(Outcome::NotAuthorized) => Some(text::body(&desc[not_authorized]).into()),
+                Some(Outcome::Busy) => Some(text::body(&desc[busy]).into()),
+                Some(Outcome::Failed(log)) => Some(
+                    widget::column::with_capacity(2)
+                        .spacing(space_xs)
+                        .push(text::body(&desc[failed]))
+                        .push(text::monotext(log.as_str()))
+                        .into(),
+                ),
+            };
+            if let Some(outcome) = outcome {
+                view = view.push(settings::section().add(outcome));
+            }
+
+            // The pending change and the button that makes it.
+            let (to_install, to_remove) = page.pending_changes();
+            let install: Vec<String> = page.wanted.difference(&page.installed).cloned().collect();
+            let remove: Vec<String> = page.installed.difference(&page.wanted).cloned().collect();
+            let mut apply_row = widget::row::with_capacity(2)
+                .spacing(space_xs)
+                .align_y(Alignment::Center);
+            apply_row = if to_install + to_remove > 0 {
+                apply_row.push(
+                    text::body(fl!(
+                        "optional-components",
+                        "changes",
+                        install = to_install,
+                        remove = to_remove
+                    ))
+                    .width(Length::Fill),
+                )
+            } else {
+                apply_row.push(widget::space::horizontal().width(Length::Fill))
+            };
+            apply_row = apply_row.push(
+                button::suggested(&desc[apply_label]).on_press_maybe(
+                    page.can_apply(&install, &remove)
+                        .then_some(crate::pages::Message::from(Message::Apply)),
+                ),
+            );
+            view = view.push(apply_row);
+
+            view.into()
+        })
+}
+
+fn with_spinner(label: &str) -> crate::pages::Element<'_> {
+    let cosmic::cosmic_theme::Spacing { space_xs, .. } = cosmic::theme::spacing();
+
+    widget::row::with_capacity(2)
+        .spacing(space_xs)
+        .align_y(Alignment::Center)
+        .push(widget::progress_bar::indeterminate_circular().size(20.0))
+        .push(text::body(label).width(Length::Fill))
+        .into()
+}
+
+// ------------------------------------------------------------------ list
+
+fn list() -> Section<crate::pages::Message> {
+    crate::slab!(descriptions {
+        system = fl!("optional-components-category", "system");
+        browsers = fl!("optional-components-category", "browsers");
+        office = fl!("optional-components-category", "office");
+        messengers = fl!("optional-components-category", "messengers");
+        graphics = fl!("optional-components-category", "graphics");
+        media = fl!("optional-components-category", "media");
+        three_d = fl!("optional-components-category", "three-d");
+        network = fl!("optional-components-category", "network");
+        games = fl!("optional-components-category", "games");
+        other = fl!("optional-components-category", "other");
+        none = fl!("optional-components", "none");
+    });
+
+    // Same order as CATEGORIES, "Other" last.
+    let labels = [
+        system, browsers, office, messengers, graphics, media, three_d, network, games, other,
+    ];
+
+    Section::default()
+        .title(fl!("optional-components", "list"))
+        .descriptions(descriptions)
+        .view::<Page>(move |_binder, page, section| {
+            let desc = &section.descriptions;
+            let cosmic::cosmic_theme::Spacing { space_xxs, .. } = cosmic::theme::spacing();
+
+            let mut view = widget::column::with_capacity(2 * labels.len()).spacing(space_xxs);
+
+            if page.loaded && page.components.is_empty() {
+                return settings::section().add(text::body(&desc[none])).into();
+            }
+
+            for group in page
+                .components
+                .chunk_by(|a, b| category_rank(&a.category) == category_rank(&b.category))
+            {
+                let rank = category_rank(&group[0].category);
+                view = view.push(text::heading(&desc[labels[rank]]));
+
+                let mut rows = settings::section();
+                for component in group {
+                    rows = rows.add(component_row(page, component));
+                }
+                view = view.push(rows);
+            }
+
+            view.into()
+        })
+}
+
+fn component_row<'a>(page: &'a Page, component: &'a Component) -> crate::pages::Element<'a> {
+    let cosmic::cosmic_theme::Spacing { space_s, .. } = cosmic::theme::spacing();
+
+    let installed = page.installed.contains(&component.id);
+    // An installed component can always be unchecked; a new one only on an up-to-date
+    // system.
+    let enabled = !page.applying && (installed || page.updates == Updates::UpToDate);
+
+    let name = resolve(&component.name, &page.languages);
+    let description = resolve(&component.description, &page.languages);
+    let icon_name = if component.icon.is_empty() {
+        "package-x-generic"
+    } else {
+        component.icon.as_str()
+    };
+
+    let mut texts = widget::column::with_capacity(2).push(text::body(name));
+    if !description.is_empty() {
+        texts = texts.push(text::caption(description));
+    }
+
+    let id = component.id.clone();
+    let checkbox = widget::checkbox(page.wanted.contains(&component.id)).on_toggle_maybe(
+        enabled.then_some(move |on| crate::pages::Message::from(Message::Toggle(id.clone(), on))),
+    );
+
+    widget::row::with_capacity(3)
+        .spacing(space_s)
+        .align_y(Alignment::Center)
+        .push(icon::from_name(icon_name).size(32))
+        .push(texts.width(Length::Fill))
+        .push(checkbox)
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reboot_covers_a_relogin() {
+        assert_eq!(after_of([].into_iter()), None);
+        assert_eq!(after_of([After::Relogin].into_iter()), Some(After::Relogin));
+        assert_eq!(
+            after_of([After::Relogin, After::Reboot, After::Relogin].into_iter()),
+            Some(After::Reboot)
+        );
+    }
+
+    #[test]
+    fn unknown_categories_go_last() {
+        assert_eq!(category_rank("system"), 0);
+        assert_eq!(category_rank("games"), CATEGORIES.len() - 1);
+        assert_eq!(category_rank("spaceships"), CATEGORIES.len());
+    }
+
+    #[test]
+    fn installing_waits_for_an_up_to_date_system_removing_does_not() {
+        let mut page = Page::default();
+        let one = vec!["gimp".to_owned()];
+
+        page.updates = Updates::Pending(3);
+        assert!(!page.can_apply(&one, &[]));
+        assert!(page.can_apply(&[], &one));
+
+        page.updates = Updates::UpToDate;
+        assert!(page.can_apply(&one, &[]));
+        assert!(!page.can_apply(&[], &[]));
+
+        page.applying = true;
+        assert!(!page.can_apply(&one, &[]));
+    }
+}

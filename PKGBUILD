@@ -2,7 +2,7 @@
 # Contributor: System76 <info@system76.com> (original cosmic-settings)
 #
 # Builds our fork Lin-WMDE/wmde-settings (branch wmde). WMDE settings app:
-# installs /usr/bin/wmde-settings, the fun.wmde.Settings desktop/metainfo/polkit
+# installs /usr/bin/wmde-settings, /usr/lib/wmde/wmde-pkg-helper, the fun.wmde.Settings desktop/metainfo/polkit
 # surfaces, per-page .desktop entries, appid icons, wmde-illustration-* status
 # icons, and the fun.wmde.* default-schema tree under /usr/share/wmde/. It ships
 # alongside cosmic-settings with no shared paths, so nothing here relates to cosmic-*.
@@ -32,9 +32,13 @@ conflicts=('wmde-sysinfo')
 # hicolor-icon-theme: the package installs into /usr/share/icons/hicolor and namcap
 # errors without it. It arrives transitively through wmde-icons, but a standalone
 # `pacman -S wmde-settings` should be correct on its own.
+# Optional components (Applications > Optional components): checkupdates comes from
+# pacman-contrib and needs fakeroot (an optional dependency there, required here); pkexec
+# from polkit starts /usr/lib/wmde/wmde-pkg-helper, which runs pacman in a transient unit
+# (systemd-run) under systemd-inhibit.
 depends=('glibc' 'gcc-libs' 'wayland' 'libxkbcommon' 'libinput' 'udev'
          'pipewire' 'libpulse' 'fontconfig' 'expat' 'dav1d' 'hwdata'
-         'hicolor-icon-theme')
+         'hicolor-icon-theme' 'pacman-contrib' 'fakeroot' 'polkit' 'systemd')
 # Sibling WMDE forks consumed as local path/patch crates at build time; runtime
 # integration (daemon, panel, comp) is provided by their own packages.
 makedepends=('rust' 'cargo' 'just' 'git' 'clang' 'lld' 'pkgconf' 'dav1d'
@@ -59,6 +63,7 @@ build() {
   # x86-64-v3 (AVX2/BMI2) baseline for the WMDE repo; runs on Haswell+ (and the VM).
   export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C target-cpu=x86-64-v3"
   just build-release
+  just build-helper
 }
 
 package() {

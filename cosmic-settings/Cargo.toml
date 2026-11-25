@@ -64,6 +64,7 @@ libcosmic.workspace = true
 iced_winit.workspace = true
 locale1-zbus = { git = "https://github.com/pop-os/dbus-settings-bindings", optional = true }
 wmde-hardware = { path = "../pages/hardware" }
+wmde-optional-components = { path = "../pages/optional-components" }
 mime-apps = { package = "cosmic-mime-apps", git = "https://github.com/pop-os/cosmic-mime-apps", features = [
     "tokio",
 ], optional = true }

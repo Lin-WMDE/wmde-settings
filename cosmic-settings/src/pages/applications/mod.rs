@@ -6,6 +6,9 @@ pub mod default_apps;
 
 pub mod startup_apps;
 
+// WMDE: install programs and system parts in one click.
+pub mod optional_components;
+
 #[cfg(feature = "page-legacy-applications")]
 pub mod legacy_applications;
 
@@ -37,6 +40,7 @@ impl page::AutoBind<crate::pages::Message> for Page {
         }
 
         page = page.sub_page::<startup_apps::Page>();
+        page = page.sub_page::<optional_components::Page>();
 
         #[cfg(feature = "page-legacy-applications")]
         {

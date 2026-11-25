@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+
+<!--
+  WMDE: the one root helper for pacman (optional components now, system update later).
+  pkexec picks this action by the helper's path, so the password dialog shows this text
+  instead of the generic "run ... as superuser". auth_admin_keep: one password covers the
+  next few minutes, for components and for the update alike, since both use this action.
+-->
+<policyconfig>
+  <vendor>WMDE</vendor>
+  <vendor_url>https://wmde.fun</vendor_url>
+
+  <action id="fun.wmde.Settings.Packages">
+    <description>Manage system software</description>
+    <description xml:lang="uk">Керування програмним забезпеченням системи</description>
+    <message>Authentication is required to install, remove or update system software</message>
+    <message xml:lang="uk">Щоб встановити, вилучити чи оновити програмне забезпечення системи, потрібна автентифікація</message>
+    <icon_name>system-software-install</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/wmde/wmde-pkg-helper</annotate>
+  </action>
+
+</policyconfig>

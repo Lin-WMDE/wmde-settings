@@ -781,6 +781,15 @@ impl cosmic::Application for SettingsApp {
                     }
                 }
 
+                crate::pages::Message::OptionalComponents(message) => {
+                    if let Some(page) = self
+                        .pages
+                        .page_mut::<applications::optional_components::Page>()
+                    {
+                        return page.update(message).map(Into::into);
+                    }
+                }
+
                 #[cfg(feature = "page-users")]
                 crate::pages::Message::User(message) => {
                     if let Some(page) = self.pages.page_mut::<system::users::Page>() {

@@ -1247,3 +1247,36 @@ hide-details = Hide details
 
 display-refresh-rate-hz = { $rate } Hz
 bluetooth-passkey-progress = { $entered } / 6 keys entered
+
+## WMDE: Optional components sub-page under Applications
+
+optional-components = Optional components
+    .desc = Install programs and system parts in one click
+    .list = Components
+    .apply = Apply
+    .applying = Applying the changes. This may take several minutes.
+    .checking = Checking for updates...
+    .pending = Update the system first. Updates available: { $count }. Components can be installed once the system is up to date.
+    .update = Update
+    .check-again = Check again
+    .check-failed = Could not check for updates. Check the network connection.
+    .done = The changes have been applied.
+    .relogin = Log out and back in for the changes to take effect.
+    .reboot = A restart may be needed for the changes to take effect.
+    .busy = Another program is using the package database. Try again when it finishes.
+    .failed = Could not apply the changes.
+    .not-authorized = Permission was not granted.
+    .changes = To install: { $install }. To remove: { $remove }.
+    .none = No components are available. The wmde-components package may be missing.
+
+optional-components-category = Other
+    .system = System
+    .browsers = Browsers
+    .office = Office and mail
+    .messengers = Messengers
+    .graphics = Graphics
+    .media = Media
+    .three-d = 3D
+    .network = Network
+    .games = Games
+    .other = Other
