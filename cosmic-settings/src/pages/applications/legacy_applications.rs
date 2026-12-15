@@ -9,7 +9,9 @@ use cosmic::cosmic_config::{self, ConfigGet, ConfigSet};
 use cosmic::iced::stream;
 use cosmic::widget::{self, dropdown, settings, text};
 use cosmic::{Apply, Element, Task, surface};
-use cosmic_comp_config::{EavesdroppingKeyboardMode, XwaylandDescaling, XwaylandEavesdropping};
+use cosmic_comp_config::{
+    CosmicCompConfig, EavesdroppingKeyboardMode, XwaylandDescaling, XwaylandEavesdropping,
+};
 use cosmic_randr_shell::List;
 use cosmic_settings_page::{self as page, Section, section};
 use futures::SinkExt;
@@ -57,7 +59,9 @@ impl Default for Page {
                     error!(?err, "Failed to read config 'descale_xwayland'");
                 }
 
-                XwaylandDescaling::Disabled
+                // WMDE: an unset key means the compositor's own default, so the page shows the
+                // mode that actually runs (upstream fell back to Disabled here).
+                CosmicCompConfig::default().descale_xwayland
             });
         let comp_config_xwayland_eavesdropping = comp_config
             .get("xwayland_eavesdropping")
