@@ -286,6 +286,11 @@ accessibility = Accessibility
     .shake-cursor = Shake pointer to find it
     .shake-cursor-desc = Quickly shake the mouse to temporarily enlarge the pointer
     .cursor-size = Pointer size
+    .cursor-theme = Pointer style
+    .cursor-theme-wmde = WMDE, dark
+    .cursor-theme-wmde-white = WMDE, white
+    .cursor-theme-classic = Classic, dark
+    .cursor-theme-classic-white = Classic, white
 
 hearing = Hearing
     .mono = Play stereo audio as mono

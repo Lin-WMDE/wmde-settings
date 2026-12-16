@@ -41,7 +41,17 @@ pub struct Page {
     reader_enabled: bool,
     comp_config: CosmicCompConfig,
     comp_helper: cosmic_config::Config,
+    cursor_theme_names: Vec<String>,
 }
+
+// WMDE: the cursor themes wmde-themes installs, in dropdown order. The first is the
+// compositor's own fallback.
+const CURSOR_THEMES: [&str; 4] = [
+    "WMDE-cursors",
+    "WMDE-cursors-white",
+    "WMDE-Classic-cursors",
+    "WMDE-Classic-cursors-white",
+];
 
 /// Cursor sizes the slider steps through, one notch each.
 const CURSOR_SIZES: [u32; 5] = [24, 32, 48, 64, 96];
@@ -88,6 +98,12 @@ impl Default for Page {
             reader_enabled: false,
             comp_config,
             comp_helper,
+            cursor_theme_names: vec![
+                fl!("accessibility", "cursor-theme-wmde"),
+                fl!("accessibility", "cursor-theme-wmde-white"),
+                fl!("accessibility", "cursor-theme-classic"),
+                fl!("accessibility", "cursor-theme-classic-white"),
+            ],
         }
     }
 }
@@ -102,6 +118,7 @@ pub enum Message {
     ScreenReaderEnabled(bool),
     SetCursorShakeToFind(bool),
     SetCursorSize(Option<u32>),
+    SetCursorTheme(usize),
     SetScreenFilterActive(bool),
     SetScreenFilterSelection(ColorFilter),
     SetScreenInverted(bool),
@@ -219,6 +236,7 @@ pub fn vision() -> section::Section<crate::pages::Message> {
         shake_cursor = fl!("accessibility", "shake-cursor");
         shake_cursor_desc = fl!("accessibility", "shake-cursor-desc");
         cursor_size = fl!("accessibility", "cursor-size");
+        cursor_theme = fl!("accessibility", "cursor-theme");
     });
 
     Section::default()
@@ -315,6 +333,32 @@ pub fn vision() -> section::Section<crate::pages::Message> {
                             Message::SetCursorShakeToFind(enabled).into()
                         }),
                 )
+                .add({
+                    // WMDE: resolved the way the compositor resolves it, so the list shows
+                    // the theme that runs.
+                    let current = page
+                        .comp_config
+                        .cursor_theme
+                        .clone()
+                        .filter(|theme| !theme.is_empty())
+                        .or_else(|| std::env::var("XCURSOR_THEME").ok())
+                        .unwrap_or_else(|| CURSOR_THEMES[0].to_owned());
+                    let dropdown = cosmic::Element::from(dropdown::popup_dropdown(
+                        &page.cursor_theme_names,
+                        CURSOR_THEMES.iter().position(|theme| *theme == current),
+                        Message::SetCursorTheme,
+                        cosmic::iced::window::Id::RESERVED,
+                        Message::Surface,
+                        |a| {
+                            crate::app::Message::PageMessage(crate::pages::Message::Accessibility(
+                                a,
+                            ))
+                        },
+                    ))
+                    .map(crate::pages::Message::Accessibility);
+
+                    settings::item::builder(&descriptions[cursor_theme]).control(dropdown)
+                })
                 .add({
                     let size = page
                         .comp_config
@@ -517,6 +561,12 @@ impl Page {
             Message::SetCursorSize(size) => {
                 if let Err(err) = self.comp_config.set_cursor_size(&self.comp_helper, size) {
                     tracing::error!(?err, "failed to set cursor_size");
+                }
+            }
+            Message::SetCursorTheme(idx) => {
+                let theme = CURSOR_THEMES.get(idx).map(|theme| (*theme).to_owned());
+                if let Err(err) = self.comp_config.set_cursor_theme(&self.comp_helper, theme) {
+                    tracing::error!(?err, "failed to set cursor_theme");
                 }
             }
             Message::SetSoundMono(active) => {
