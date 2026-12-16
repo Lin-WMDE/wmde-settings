@@ -32,6 +32,8 @@ pub enum Message {
     Deactivate(ConnectionId),
     /// An error occurred.
     Error(String),
+    /// WMDE: a message of the IP settings dialog.
+    IpSettings(super::ip_settings::Message),
     /// An update from the network manager daemon
     NetworkManager(network_manager::Event),
     /// Successfully connected to NetworkManager.
@@ -79,6 +81,8 @@ pub struct Page {
     nm_task: Option<tokio::sync::oneshot::Sender<()>>,
     nm_state: Option<NmState>,
     dialog: Option<WiredDialog>,
+    /// WMDE: the open IP settings dialog.
+    ip_editor: Option<super::ip_settings::Editor>,
     /// When defined, displays connections for the specific device.
     active_device: Option<Arc<network_manager::devices::DeviceInfo>>,
     /// Tracks which connections are in the act of connecting.
@@ -120,6 +124,15 @@ impl page::Page<crate::pages::Message> for Page {
     }
 
     fn dialog(&'_ self) -> Option<Element<'_, crate::pages::Message>> {
+        if let Some(editor) = self.ip_editor.as_ref() {
+            return Some(
+                editor
+                    .view()
+                    .map(Message::IpSettings)
+                    .map(crate::pages::Message::Wired),
+            );
+        }
+
         self.dialog.as_ref().map(|dialog| match dialog {
             WiredDialog::RemoveProfile(uuid) => {
                 let primary_action = widget::button::destructive(fl!("remove"))
@@ -173,6 +186,7 @@ impl page::Page<crate::pages::Message> for Page {
     fn on_leave(&mut self) -> Task<crate::pages::Message> {
         self.active_device = None;
         self.view_more_popup = None;
+        self.ip_editor = None;
         self.nm_state = None;
         self.withheld_active_conns = None;
         self.withheld_devices = None;
@@ -323,14 +337,20 @@ impl Page {
                 }
             }
 
+            // WMDE: the IP settings dialog replaces nm-connection-editor here.
             Message::Settings(uuid) => {
                 self.close_popup_and_apply_updates();
 
-                return cosmic::task::future(async move {
-                    _ = super::nm_edit_connection(uuid.as_ref()).await;
-                    // TODO: Update when iced is rebased to use then method.
-                    Message::Refresh
-                });
+                if let Some(NmState { ref conn, .. }) = self.nm_state {
+                    return super::ip_settings::open(conn.clone(), uuid)
+                        .map(|message| Message::IpSettings(message).into());
+                }
+            }
+
+            Message::IpSettings(message) => {
+                let nm = self.nm_state.as_ref().map(|state| &state.conn);
+                return super::ip_settings::update(&mut self.ip_editor, nm, message)
+                    .map(|message| Message::IpSettings(message).into());
             }
 
             Message::Refresh => {

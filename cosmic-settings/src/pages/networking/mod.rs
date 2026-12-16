@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 pub mod backend;
+// WMDE: own IP settings dialog in place of nm-connection-editor.
+pub mod ip_settings;
 pub mod vpn;
 pub mod wifi;
 pub mod wired;

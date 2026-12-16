@@ -1127,3 +1127,25 @@ optional-components-category = Інше
     .network = Мережа
     .games = Ігри
     .other = Інше
+
+## WMDE: зміна параметрів IP профілю зʼєднання
+
+ip-settings = Змінити параметри IP
+    .automatic = Автоматично (DHCP)
+    .manual = Вручну
+    .address = IP-адреса
+    .mask = Маска підмережі
+    .prefix = Довжина префікса підмережі
+    .gateway = Шлюз
+    .dns-preferred = Основний DNS-сервер
+    .dns-alternate = Додатковий DNS-сервер
+
+ip-settings-error =
+    .load = Не вдалося прочитати профіль зʼєднання.
+    .save = Не вдалося зберегти параметри.
+    .apply = Параметри збережено, але не застосовано. Перепідʼєднайтеся, щоб застосувати їх.
+    .no-family = Увімкніть IPv4 або IPv6.
+    .address = { $family }: неправильна IP-адреса.
+    .prefix = { $family }: неправильна маска або довжина префікса.
+    .gateway = { $family }: неправильний шлюз.
+    .dns = { $family }: неправильний DNS-сервер.

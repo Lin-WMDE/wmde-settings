@@ -50,6 +50,8 @@ pub enum Message {
     ForgetRequest(network_manager::SSID),
     /// Forget a known access point.
     Forget(network_manager::SSID),
+    /// WMDE: a message of the IP settings dialog.
+    IpSettings(super::ip_settings::Message),
     /// An update from the network manager daemon
     NetworkManager(network_manager::Event),
     /// An update from the secret agent
@@ -124,6 +126,8 @@ pub struct Page {
     /// When defined, displays connections for the specific device.
     active_device: Option<Arc<network_manager::devices::DeviceInfo>>,
     dialog: Option<WiFiDialog>,
+    /// WMDE: the open IP settings dialog.
+    ip_editor: Option<super::ip_settings::Editor>,
     view_more_popup: Option<network_manager::SSID>,
     connecting: BTreeSet<network_manager::SSID>,
     ssid_to_uuid: BTreeMap<Box<str>, Box<str>>,
@@ -168,6 +172,15 @@ impl page::Page<crate::pages::Message> for Page {
     }
 
     fn dialog(&'_ self) -> Option<Element<'_, crate::pages::Message>> {
+        if let Some(editor) = self.ip_editor.as_ref() {
+            return Some(
+                editor
+                    .view()
+                    .map(Message::IpSettings)
+                    .map(crate::pages::Message::WiFi),
+            );
+        }
+
         self.dialog.as_ref().map(|dialog| match dialog {
             WiFiDialog::Password {
                 password,
@@ -319,6 +332,7 @@ impl page::Page<crate::pages::Message> for Page {
     fn on_leave(&mut self) -> Task<crate::pages::Message> {
         self.active_device = None;
         self.view_more_popup = None;
+        self.ip_editor = None;
         self.nm_state = None;
         self.ssid_to_uuid.clear();
         self.connecting.clear();
@@ -652,14 +666,21 @@ impl Page {
                         .unbounded_send(network_manager::Request::Forget(ssid));
                 }
             }
+            // WMDE: the IP settings dialog replaces nm-connection-editor here.
             Message::Settings(ssid) => {
                 self.close_popup_and_apply_updates();
 
-                if let Some(uuid) = self.ssid_to_uuid.get(ssid.as_ref()).cloned() {
-                    tokio::task::spawn(
-                        async move { super::nm_edit_connection(uuid.as_ref()).await },
-                    );
+                if let Some(uuid) = self.ssid_to_uuid.get(ssid.as_ref())
+                    && let Some(nm) = self.nm_state.as_ref()
+                {
+                    return super::ip_settings::open(nm.conn.clone(), Arc::from(uuid.as_ref()))
+                        .map(|message| Message::IpSettings(message).into());
                 }
+            }
+            Message::IpSettings(message) => {
+                let nm = self.nm_state.as_ref().map(|state| &state.conn);
+                return super::ip_settings::update(&mut self.ip_editor, nm, message)
+                    .map(|message| Message::IpSettings(message).into());
             }
             Message::SubmitIdentity => {
                 if self.dialog.is_some() {

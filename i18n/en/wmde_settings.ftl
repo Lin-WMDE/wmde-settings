@@ -1286,3 +1286,25 @@ optional-components-category = Other
     .network = Network
     .games = Games
     .other = Other
+
+## WMDE: editing the IP settings of a connection profile
+
+ip-settings = Edit IP settings
+    .automatic = Automatic (DHCP)
+    .manual = Manual
+    .address = IP address
+    .mask = Subnet mask
+    .prefix = Subnet prefix length
+    .gateway = Gateway
+    .dns-preferred = Preferred DNS
+    .dns-alternate = Alternate DNS
+
+ip-settings-error =
+    .load = Could not read the connection profile.
+    .save = Could not save the settings.
+    .apply = The settings are saved but not applied. Reconnect to apply them.
+    .no-family = Turn on IPv4 or IPv6.
+    .address = { $family }: invalid IP address.
+    .prefix = { $family }: invalid subnet mask or prefix length.
+    .gateway = { $family }: invalid gateway.
+    .dns = { $family }: invalid DNS server.
