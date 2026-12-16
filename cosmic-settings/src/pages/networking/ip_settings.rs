@@ -387,13 +387,23 @@ impl Editor {
             }
         }
 
+        // The message sits under the scrolled fields, not inside them: at the end of the
+        // scrolled column it would be out of sight below the IPv6 block.
+        let mut body = widget::column::with_capacity(2)
+            .spacing(spacing.space_s)
+            .push(
+                widget::scrollable(control)
+                    .apply(widget::container)
+                    .max_height(420.0),
+            );
+
         let message = match problem {
             Some(Problem::Missing) | None => self.error.clone(),
             Some(problem) => Some(problem_text(problem)),
         };
 
         if let Some(message) = message {
-            control = control.push(
+            body = body.push(
                 widget::text::body(message).class(cosmic::theme::Text::Color(
                     cosmic::theme::active()
                         .cosmic()
@@ -406,14 +416,7 @@ impl Editor {
         let save = widget::button::suggested(fl!("save"))
             .on_press_maybe((problem.is_none() && !self.saving).then_some(Message::Save));
 
-        dialog
-            .control(
-                widget::scrollable(control)
-                    .apply(widget::container)
-                    .max_height(420.0),
-            )
-            .primary_action(save)
-            .into()
+        dialog.control(body).primary_action(save).into()
     }
 
     fn family_view(&self, family: Family) -> Element<'_, Message> {
