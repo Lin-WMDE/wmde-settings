@@ -1687,6 +1687,17 @@ pub mod nm_secret_agent {
             .flags
             .intersects(SecretAgentFlags::ALLOW_INTERACTION | SecretAgentFlags::REQUEST_NEW)
         {
+            // NetworkManager asks the agents even for VPN secrets kept in the profile and sends
+            // those along; it hands them out only when an agent returns them.
+            if matches!(request.setting, SecretSetting::Vpn { .. })
+                && !request.existing_secrets.is_empty()
+            {
+                return request
+                    .responder
+                    .vpn_secrets(request.existing_secrets)
+                    .await
+                    .map_err(|err| Error(err.to_string()));
+            }
             request
                 .responder
                 .no_secrets()
