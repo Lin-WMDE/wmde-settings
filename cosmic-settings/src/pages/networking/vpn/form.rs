@@ -17,7 +17,9 @@ use secure_string::SecureString;
 
 use super::super::backend::{self, RawSettings, section};
 use super::plugin;
-use crate::pages::applications::optional_components::{Outcome, run_helper};
+use crate::pages::applications::optional_components::{
+    Outcome, Updates, pending_updates, run_helper,
+};
 
 /// `password-flags` and the other `<secret>-flags`: kept in the profile, asked for every time,
 /// not needed at all.
@@ -139,6 +141,8 @@ pub enum Message {
     Esp(String),
     Install,
     Installed(Outcome),
+    /// Pending updates or a failed check stopped the install before it started.
+    NotInstalled(Updates),
     Create,
     Created(Result<(), String>),
     /// WireGuard or OpenVPN is chosen: the page opens its own way for it.
@@ -265,8 +269,22 @@ pub fn update(
             };
             form.installing = true;
             form.error = None;
+            // The helper installs with -Syu: with updates pending it would upgrade the whole
+            // system on the way, so it waits for them as the optional components page does.
             return cosmic::task::future(async move {
-                Message::Installed(run_helper(Vec::new(), vec![component.to_owned()], None).await)
+                match pending_updates().await {
+                    Updates::UpToDate => Message::Installed(
+                        run_helper(Vec::new(), vec![component.to_owned()], None).await,
+                    ),
+                    updates => Message::NotInstalled(updates),
+                }
+            });
+        }
+        Message::NotInstalled(updates) => {
+            form.installing = false;
+            form.error = Some(match updates {
+                Updates::Pending(count) => fl!("vpn-add-error", "updates", count = count),
+                _ => fl!("vpn-add-error", "check-updates"),
             });
         }
         Message::Installed(outcome) => {

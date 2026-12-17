@@ -381,35 +381,38 @@ fn load() -> Task<crate::pages::Message> {
 }
 
 fn check_updates() -> Task<crate::pages::Message> {
-    Task::future(async move {
-        let updates = match tokio::process::Command::new("checkupdates").output().await {
-            // 0: updates listed on stdout, 2: none, anything else: it could not tell.
-            Ok(output) => match output.status.code() {
-                Some(0) => match String::from_utf8_lossy(&output.stdout)
-                    .lines()
-                    .filter(|line| !line.trim().is_empty())
-                    .count()
-                {
-                    0 => Updates::UpToDate,
-                    count => Updates::Pending(count),
-                },
-                Some(2) => Updates::UpToDate,
-                _ => {
-                    tracing::warn!(
-                        status = %output.status,
-                        stderr = %String::from_utf8_lossy(&output.stderr).trim(),
-                        "checkupdates failed"
-                    );
-                    Updates::Failed
-                }
+    Task::future(async move { Message::Updates(pending_updates().await).into() })
+}
+
+/// What `checkupdates` says. Also asked by the VPN dialog before it installs a plugin: the
+/// helper installs with `-Syu`, so pending updates would go in along with it.
+pub(crate) async fn pending_updates() -> Updates {
+    match tokio::process::Command::new("checkupdates").output().await {
+        // 0: updates listed on stdout, 2: none, anything else: it could not tell.
+        Ok(output) => match output.status.code() {
+            Some(0) => match String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .count()
+            {
+                0 => Updates::UpToDate,
+                count => Updates::Pending(count),
             },
-            Err(err) => {
-                tracing::error!(%err, "cannot run checkupdates");
+            Some(2) => Updates::UpToDate,
+            _ => {
+                tracing::warn!(
+                    status = %output.status,
+                    stderr = %String::from_utf8_lossy(&output.stderr).trim(),
+                    "checkupdates failed"
+                );
                 Updates::Failed
             }
-        };
-        Message::Updates(updates).into()
-    })
+        },
+        Err(err) => {
+            tracing::error!(%err, "cannot run checkupdates");
+            Updates::Failed
+        }
+    }
 }
 
 fn apply_running() -> bool {
