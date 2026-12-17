@@ -23,6 +23,9 @@ pub struct Profile {
     /// The uuid of the VPN that stays on while the profile is on.
     #[serde(default)]
     pub vpn: Option<String>,
+    /// Nothing but the local network goes out except through the VPN.
+    #[serde(default)]
+    pub vpn_only: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

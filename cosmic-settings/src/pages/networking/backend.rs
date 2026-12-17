@@ -1433,6 +1433,22 @@ pub async fn activate(
     .await
 }
 
+/// WMDE: applies a device's saved profile again without taking it down.
+pub async fn reapply(nm: &NetworkManager, interface: &str) -> Result<(), Error> {
+    let manager = zbus::Proxy::new(nm.dbus_connection(), NM_DEST, NM_PATH, NM_IFACE).await?;
+    let device: OwnedObjectPath = manager.call("GetDeviceByIpIface", &(interface,)).await?;
+    let device = zbus::Proxy::new(
+        nm.dbus_connection(),
+        NM_DEST,
+        device,
+        "org.freedesktop.NetworkManager.Device",
+    )
+    .await?;
+    let empty: RawSettings = HashMap::new();
+    device.call_method("Reapply", &(empty, 0u64, 0u32)).await?;
+    Ok(())
+}
+
 /// WMDE: takes a profile down by its uuid.
 pub async fn deactivate(nm: &NetworkManager, uuid: &str) -> Result<(), Error> {
     deactivate_by_uuid(nm, uuid).await

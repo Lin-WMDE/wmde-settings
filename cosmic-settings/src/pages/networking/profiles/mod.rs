@@ -35,6 +35,7 @@ pub enum Message {
     Edit(String),
     Name(String),
     Vpn(usize),
+    VpnOnly(bool),
     Save,
     /// Turns the profile on.
     Switch(String),
@@ -77,6 +78,7 @@ struct Form {
     vpns: Vec<Arc<nm::Conn>>,
     choices: Vec<String>,
     vpn: usize,
+    vpn_only: bool,
 }
 
 impl Form {
@@ -243,6 +245,12 @@ impl Page {
                 }
             }
 
+            Message::VpnOnly(on) => {
+                if let Some(Dialog::Profile(form)) = self.dialog.as_mut() {
+                    form.vpn_only = on;
+                }
+            }
+
             Message::Save => return self.save(),
 
             Message::Switch(id) => {
@@ -253,8 +261,9 @@ impl Page {
                 let before = self.profiles.clone();
                 let mut after = before.clone();
                 after.active = Some(id.clone());
+                let guard = guard_name();
                 return self.run(move |nm| async move {
-                    apply(&nm, &before, &after, &id).await?;
+                    apply(&nm, &before, &after, &id, &guard).await?;
                     Ok(after)
                 });
             }
@@ -313,8 +322,9 @@ impl Page {
                     if after.list.is_empty() {
                         // The last profile leaves its connections to everyone.
                         let managed = nm::managed_vpns(&before, &after);
-                        nm::write(&nm, nm::changes(&snapshot, &managed, None, None)).await?;
+                        nm::write(&nm, nm::changes(&snapshot, &managed, None, None, false)).await?;
                         nm::write(&nm, nm::release(&snapshot)).await?;
+                        nm::sync_guard(&nm, &snapshot, None, "").await?;
                     } else {
                         nm::delete_connections(&nm, &snapshot, &id).await?;
                     }
@@ -372,6 +382,7 @@ impl Page {
             .and_then(|profile| profile.vpn.as_deref())
             .and_then(|uuid| vpns.iter().position(|vpn| &*vpn.uuid == uuid))
             .map_or(0, |index| index + 1);
+        let vpn_only = profile.is_some_and(|profile| profile.vpn_only);
 
         self.error = None;
         self.dialog = Some(Dialog::Profile(Form {
@@ -382,6 +393,7 @@ impl Page {
             vpns,
             choices,
             vpn,
+            vpn_only,
         }));
     }
 
@@ -398,8 +410,10 @@ impl Page {
 
         let name = form.name.trim().to_owned();
         let vpn = form.vpn().map(|vpn| vpn.uuid.to_string());
+        let vpn_only = vpn.is_some() && form.vpn_only;
         let before = self.profiles.clone();
         let mut after = before.clone();
+        let guard = guard_name();
 
         match form.id.clone() {
             // Editing: a new VPN of the profile that is on takes effect at once.
@@ -407,14 +421,15 @@ impl Page {
                 let Some(profile) = after.list.iter_mut().find(|profile| profile.id == id) else {
                     return Task::none();
                 };
-                let vpn_changed = profile.vpn != vpn;
+                let vpn_changed = profile.vpn != vpn || profile.vpn_only != vpn_only;
                 profile.name = name;
                 profile.vpn = vpn;
+                profile.vpn_only = vpn_only;
                 let reapply = vpn_changed && after.active.as_deref() == Some(id.as_str());
 
                 self.run(move |nm| async move {
                     if reapply {
-                        apply(&nm, &before, &after, &id).await?;
+                        apply(&nm, &before, &after, &id, &guard).await?;
                     }
                     Ok(after)
                 })
@@ -427,13 +442,14 @@ impl Page {
                     id: id.clone(),
                     name,
                     vpn,
+                    vpn_only,
                 });
                 after.active = Some(id.clone());
 
                 self.run(move |nm| async move {
                     let snapshot = nm::snapshot(&nm).await?;
                     nm::write(&nm, nm::adoption(&snapshot, &id)).await?;
-                    apply(&nm, &before, &after, &id).await?;
+                    apply(&nm, &before, &after, &id, &guard).await?;
                     Ok(after)
                 })
             }
@@ -446,6 +462,7 @@ impl Page {
                     id: id.clone(),
                     name: name.clone(),
                     vpn,
+                    vpn_only,
                 });
 
                 self.run(move |nm| async move {
@@ -556,6 +573,23 @@ impl Page {
             if vpn.needs_user {
                 control = control.push(error_text(&fl!("network-profiles", "vpn-needs-user")));
             }
+
+            control = control.push(widget::list_column().add(settings::item(
+                fl!("network-profiles", "vpn-only"),
+                widget::toggler(form.vpn_only).on_toggle(Message::VpnOnly),
+            )));
+            if form.vpn_only {
+                control = control.push(widget::text::caption(fl!(
+                    "network-profiles",
+                    "vpn-only-note"
+                )));
+                if vpn.kind == nm::Kind::Vpn {
+                    control = control.push(widget::text::caption(fl!(
+                        "network-profiles",
+                        "vpn-only-plugin"
+                    )));
+                }
+            }
         }
 
         if form.id.is_none() {
@@ -652,19 +686,53 @@ struct RowTexts<'a> {
     more: &'a str,
 }
 
+/// The name of the guard connection, as other network tools list it.
+fn guard_name() -> String {
+    fl!("network-profiles", "vpn-only")
+}
+
 /// Switches the network onto `target` with the profiles as `after` has them.
+///
+/// The guard goes up before the VPN moves into its table and comes down after the VPN left it,
+/// so traffic never goes around a VPN that is meant to carry it.
 async fn apply(
     nm: &nmrs::NetworkManager,
     before: &Profiles,
     after: &Profiles,
     target: &str,
+    guard_name: &str,
 ) -> Result<(), network_manager::Error> {
     let snapshot = nm::snapshot(nm).await?;
     let managed = nm::managed_vpns(before, after);
-    let vpn = after.get(target).and_then(|profile| profile.vpn.as_deref());
+    let profile = after.get(target);
+    let vpn = profile.and_then(|profile| profile.vpn.as_deref());
+    let vpn_only = vpn.is_some() && profile.is_some_and(|profile| profile.vpn_only);
 
-    nm::write(nm, nm::changes(&snapshot, &managed, Some(target), vpn)).await?;
-    nm::bring_up(nm, &snapshot, &managed, target, vpn).await;
+    // A VPN that is gone leaves only the local network.
+    let guard = if vpn_only {
+        let vpn = vpn.and_then(|uuid| snapshot.get(uuid));
+        let wireguard = vpn.is_some_and(|vpn| vpn.kind == nm::Kind::WireGuard);
+        let servers = match vpn {
+            Some(vpn) => nm::resolve(&vpn.servers).await,
+            None => Vec::new(),
+        };
+        let guard = nm::Guard::new(wireguard, &servers);
+        nm::sync_guard(nm, &snapshot, Some(&guard), guard_name).await?;
+        Some(guard)
+    } else {
+        None
+    };
+
+    let changes = nm::changes(&snapshot, &managed, Some(target), vpn, vpn_only);
+    let restart_vpn = changes
+        .iter()
+        .any(|(uuid, change)| Some(&**uuid) == vpn && change.routing.is_some());
+    nm::write(nm, changes).await?;
+    nm::bring_up(nm, &snapshot, &managed, target, vpn, restart_vpn).await;
+
+    if guard.is_none() {
+        nm::sync_guard(nm, &snapshot, None, guard_name).await?;
+    }
     Ok(())
 }
 
@@ -711,7 +779,13 @@ fn profiles_section() -> Section<crate::pages::Message> {
                     None => descriptions[no_vpn].to_string(),
                     Some(uuid) => snapshot.get(uuid).map_or_else(
                         || descriptions[vpn_missing].to_string(),
-                        |vpn| fl!("network-profiles", "with-vpn", vpn = vpn.id.as_str()),
+                        |vpn| {
+                            if profile.vpn_only {
+                                fl!("network-profiles", "with-vpn-only", vpn = vpn.id.as_str())
+                            } else {
+                                fl!("network-profiles", "with-vpn", vpn = vpn.id.as_str())
+                            }
+                        },
                     ),
                 };
 
