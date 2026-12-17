@@ -838,6 +838,10 @@ struct RowTexts<'a> {
 impl BridgeForm {
     /// Why the bridge cannot be made yet, as the dialog shows it.
     fn problem(&self, snapshot: &nm::Snapshot) -> Option<String> {
+        // QEMU's ACL reads `all` as every bridge: such a bridge could never be allowed alone.
+        if self.name == "all" {
+            return Some(fl!("bridges-error", "name-all"));
+        }
         name_problem(&self.name, snapshot)
     }
 }

@@ -39,11 +39,13 @@ pub fn qemu_installed() -> bool {
     QEMU_HELPERS.iter().any(|path| Path::new(path).exists())
 }
 
-/// A bridge name the helper accepts: what the kernel takes for a device, in a portable alphabet.
+/// A bridge name the helper accepts: what the kernel takes for a device, in a portable alphabet,
+/// and not `all`, which the ACL reads as every bridge.
 pub fn valid_name(name: &str) -> bool {
     (1..=15).contains(&name.len())
         && name != "."
         && name != ".."
+        && name != "all"
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
@@ -304,5 +306,7 @@ mod tests {
         assert!(!valid_name(".."));
         assert!(!valid_name("br0 all"));
         assert!(!valid_name("../x"));
+        assert!(!valid_name("all"));
+        assert!(valid_name("all0"));
     }
 }
