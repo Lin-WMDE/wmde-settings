@@ -368,16 +368,26 @@ pub async fn bring_up(
     let own: Vec<&Conn> = snapshot.of_profile(target).collect();
     let mut base_started = false;
 
+    // An unbound connection serves one card at a time.
+    let mut taken: HashSet<&str> = HashSet::new();
+
     for card in &snapshot.cards {
-        // A bridge port outranks the card's own connection, as its autoconnect priority does.
+        // A bridge port outranks a connection bound to the card, as its autoconnect priority
+        // does, and that outranks an unbound one.
         let pick = own
             .iter()
             .filter(|conn| matches!(conn.kind, Kind::Port | Kind::Ethernet))
-            .filter(|conn| conn.interface.as_deref() == Some(card.interface.as_str()))
-            .max_by_key(|conn| conn.kind == Kind::Port);
+            .filter(|conn| match conn.interface.as_deref() {
+                Some(interface) => interface == card.interface,
+                None => conn.kind == Kind::Ethernet && !taken.contains(&*conn.uuid),
+            })
+            .max_by_key(|conn| (conn.kind == Kind::Port, conn.interface.is_some()));
         let Some(conn) = pick else {
             continue;
         };
+        if conn.interface.is_none() {
+            taken.insert(&conn.uuid);
+        }
         if conn.active {
             continue;
         }
