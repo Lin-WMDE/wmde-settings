@@ -380,12 +380,9 @@ impl cosmic::Application for SettingsApp {
             .into()
         };
 
-        Some(
-            nav.apply(container)
-                .height(Length::Fill)
-                .class(cosmic::theme::Container::custom(nav_bar::nav_bar_style))
-                .into(),
-        )
+        // On the window background, as the Files sidebar: no card under the list. In the
+        // condensed mode the list replaces the page, so it needs no background of its own.
+        Some(nav.apply(container).height(Length::Fill).into())
     }
 
     // WMDE: the title bar holds only the title and the window buttons, so search lives on the
@@ -1540,7 +1537,8 @@ fn nav_icon(page_id: &str, symbolic: &str) -> icon::Handle {
         "hardware" => "hwinfo",
         "network-and-wireless" => "preferences-system-network",
         "bluetooth" => "preferences-system-bluetooth",
-        "display" => "preferences-desktop-display",
+        // Qogir's display icon is dark art that disappears on a dark list.
+        "display" => "computer",
         "sound" => "preferences-desktop-sound",
         "input-devices" => "preferences-desktop-peripherals",
         "power" => "preferences-system-power",
