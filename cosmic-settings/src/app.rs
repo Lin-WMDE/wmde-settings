@@ -234,7 +234,8 @@ impl cosmic::Application for SettingsApp {
         };
 
         // WMDE: About and Hardware are top-level pages, and About is first - the app
-        // opens on it. Order of these calls IS the order of the nav bar.
+        // opens on it. Order of these calls IS the order of the nav bar, and the pages of
+        // one `NavGroup` go together: the list draws a header where the group changes.
         #[cfg(feature = "page-about")]
         app.insert_page::<system::about::Page>();
         #[cfg(feature = "page-about")]
@@ -243,33 +244,33 @@ impl cosmic::Application for SettingsApp {
         app.insert_page::<networking::Page>();
         #[cfg(feature = "page-bluetooth")]
         app.insert_page::<bluetooth::Page>();
-        #[cfg(feature = "page-accessibility")]
-        app.insert_page::<accessibility::Page>();
+        #[cfg(feature = "page-display")]
+        app.insert_page::<display::Page>();
+        #[cfg(feature = "page-sound")]
+        app.insert_page::<sound::Page>();
+        #[cfg(feature = "page-input")]
+        app.insert_page::<input::Page>();
+        #[cfg(feature = "page-power")]
+        app.insert_page::<power::Page>();
         let desktop_id = app.insert_page::<desktop::Page>().id();
         // WMDE: panels are a top-level entry, not a sub-page of the desktop. There can be
         // any number of them, and each one is a page of its own hanging off this list.
         #[cfg(feature = "wayland")]
         app.insert_page::<panel::Page>();
-        #[cfg(feature = "page-display")]
-        app.insert_page::<display::Page>();
-        #[cfg(feature = "page-sound")]
-        app.insert_page::<sound::Page>();
-        #[cfg(feature = "page-power")]
-        app.insert_page::<power::Page>();
-        #[cfg(feature = "page-input")]
-        app.insert_page::<input::Page>();
+        // WMDE: parts of the desktop that are not applets and still have settings. What
+        // is installed decides how many there are, so the children are registered below
+        // rather than by type.
+        let components_id = app.insert_page::<pages::components::Page>().id();
         // WMDE: shortcuts get their own entry instead of hiding under the keyboard.
         // They reach past the keyboard - the compositor runs some, applications run
         // the rest - so a user looking for them has no reason to open input devices.
         #[cfg(feature = "page-input")]
         let shortcuts_id = app.insert_page::<input::keyboard::shortcuts::Page>().id();
         app.insert_page::<applications::Page>();
-        // WMDE: parts of the desktop that are not applets and still have settings. What
-        // is installed decides how many there are, so the children are registered below
-        // rather than by type.
-        let components_id = app.insert_page::<pages::components::Page>().id();
         app.insert_page::<time::Page>();
         app.insert_page::<system::Page>();
+        #[cfg(feature = "page-accessibility")]
+        app.insert_page::<accessibility::Page>();
 
         // WMDE: a page per configured panel, and per panel a page for its applets. How
         // many there are is a user's decision, so these cannot be registered by type.
@@ -317,56 +318,74 @@ impl cosmic::Application for SettingsApp {
         Some(&self.nav_model)
     }
 
-    /// WMDE: the same navigation list the framework builds, with our own item style.
+    /// WMDE: the navigation list, drawn with the stack's shared sidebar rows
+    /// (`cosmic::wmde_sidebar`, the same rows as the Files sidebar) and grouped under
+    /// headers ([`NavGroup`]).
     ///
-    /// This is a copy of the default `nav_bar()` (`libcosmic/src/app/mod.rs`) plus the body
-    /// of `From<NavBar> for Container` (`libcosmic/src/widget/nav_bar.rs`), and it exists
-    /// for exactly one reason: that `From` impl hardcodes
-    /// `.style(theme::SegmentedButton::NavBar)` and `NavBar` exposes no way to override it.
-    /// Everything else here - the 32 px rows, the paddings, the scrollable, the 280 px cap
-    /// off the condensed mode - is upstream's, copied verbatim. Keep it that way: if the
-    /// navigation ever looks wrong after a merge, diff it against those two places first.
+    /// `nav_model` stays the source of the entries, their order and the active one. A row
+    /// sends the framework's own `NavBar` action, so a click goes through `on_nav_select`
+    /// and closes the condensed overlay exactly as the segmented button did.
     fn nav_bar(&self) -> Option<Element<'_, cosmic::Action<Self::Message>>> {
+        use cosmic::wmde_sidebar;
+
         if !self.core().nav_bar_active() {
             return None;
         }
 
-        let nav_model = self.nav_model()?;
         let spacing = cosmic::theme::spacing();
+        let active = self.nav_model.active();
+        let mut rows: Vec<Element<'_, cosmic::Action<Self::Message>>> = Vec::new();
+        let mut group = None;
 
-        let nav = segmented_button::vertical(nav_model)
-            .on_activate(|id| cosmic::Action::Cosmic(cosmic::app::Action::NavBar(id)))
-            .on_context(|id| cosmic::Action::Cosmic(cosmic::app::Action::NavBarContext(id)))
-            .context_menu(self.nav_context_menu())
-            .window_id_maybe(self.core().main_window_id())
-            .on_surface_action(|action| cosmic::Action::Surface(action.flatten()))
-            .button_height(32)
-            .button_padding([
-                spacing.space_s,
-                spacing.space_xxs,
-                spacing.space_s,
-                spacing.space_xxs,
-            ])
-            .button_spacing(spacing.space_xxs)
-            .spacing(spacing.space_xxs)
-            .style(nav_item_style())
-            .apply(container)
-            .padding(spacing.space_xxs)
+        for nav_id in self.nav_model.iter() {
+            let Some(page) = self.nav_model.data::<page::Entity>(nav_id).copied() else {
+                continue;
+            };
+            let info = &self.pages.info[page];
+
+            let page_group = NavGroup::of(&info.id);
+            if group != Some(page_group) {
+                if let Some(title) = page_group.title() {
+                    rows.push(wmde_sidebar::header(title));
+                }
+                group = Some(page_group);
+            }
+
+            // A page with sub-pages opens onto a list of them; the chevron says so.
+            let has_sub_pages = self.pages.info.values().any(|sub| sub.parent == Some(page));
+            rows.push(wmde_sidebar::entry_with_end(
+                nav_icon(&info.id, &info.icon_name),
+                info.title.clone(),
+                nav_id == active,
+                cosmic::Action::Cosmic(cosmic::app::Action::NavBar(nav_id)),
+                None,
+                has_sub_pages.then(|| icon::from_name("go-next-symbolic").size(16).handle()),
+            ));
+        }
+
+        let list = column::with_children(rows)
+            .spacing(spacing.space_xxxs)
+            .padding([spacing.space_xxxs, spacing.space_xxs])
             .apply(scrollable)
             .class(cosmic::style::iced::Scrollable::Minimal)
-            .height(Length::Fill)
-            .apply(container)
-            .height(Length::Fill)
-            .class(cosmic::theme::Container::custom(nav_bar::nav_bar_style))
-            .width(Length::Shrink);
+            .height(Length::Fill);
 
-        let nav = if self.core().is_condensed() {
-            nav
+        let nav: Element<'_, _> = if self.core().is_condensed() {
+            list.width(Length::Fill).into()
         } else {
-            nav.max_width(280)
+            cosmic::widget::row::with_children(vec![
+                list.width(Length::Fixed(NAV_WIDTH)).into(),
+                wmde_sidebar::rule(),
+            ])
+            .into()
         };
 
-        Some(Element::from(nav))
+        Some(
+            nav.apply(container)
+                .height(Length::Fill)
+                .class(cosmic::theme::Container::custom(nav_bar::nav_bar_style))
+                .into(),
+        )
     }
 
     // WMDE: the title bar holds only the title and the window buttons, so search lives on the
@@ -1469,62 +1488,78 @@ impl SettingsApp {
     }
 }
 
-/// WMDE: how one row of the navigation list looks.
-///
-/// The list is a flat, square, full-width strip, like the start menu's category list
-/// (`theme::Button::AppletMenu` there) and the Files sidebar. Upstream's
-/// `SegmentedButton::NavBar` is a tab bar in disguise: it rounds items by `radius_m` and
-/// tints text and icon with the accent as soon as an item is hovered or selected.
-///
-/// The four states have to be defined together, they cannot be fixed one at a time. The
-/// widget resolves them in the order `pressed -> hover -> active -> inactive`
-/// (`libcosmic/src/widget/segmented_button/widget.rs`), so **hover wins over active**:
-/// hovering the selected row swaps in the hover appearance, and an accent left on `active`
-/// alone would make the current page flip colour under the cursor.
-///
-/// The fills are upstream's numbers (`neutral_5` at 20/30/25 %). Hover being denser than
-/// the selection is deliberate: the selected row must not dim when the cursor lands on it,
-/// and once the cursor is elsewhere it is the only row with a fill at all.
-fn nav_item_style() -> cosmic::theme::SegmentedButton {
-    use cosmic::iced::{Background, Border, Color};
-    use cosmic::widget::segmented_button::{Appearance, ItemAppearance, ItemStatusAppearance};
+/// WMDE: the width of the navigation list outside the condensed mode.
+const NAV_WIDTH: f32 = 256.0;
 
-    cosmic::theme::SegmentedButton::Custom(Box::new(|theme| {
-        let cosmic = theme.cosmic();
-        let square = ItemAppearance {
-            border: Border {
-                radius: cosmic.corner_radii.radius_0.into(),
-                ..Default::default()
-            },
-        };
-        // Neutral in every state - the container's own foreground colour, the same one an
-        // unhovered row already uses.
-        let text_color = Color::from(theme.current_container().component.on);
+/// WMDE: the groups of the navigation list. A page falls into its group by its id, and a
+/// header is drawn where the group changes, so the order of `insert_page` calls in `init`
+/// keeps each group together.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NavGroup {
+    /// About and Hardware; they open the list and go without a header.
+    Overview,
+    Devices,
+    Desktop,
+    System,
+}
 
-        let state = |alpha: Option<f32>| ItemStatusAppearance {
-            background: alpha.map(|alpha| {
-                let mut fill = Color::from(cosmic.palette.neutral_5);
-                fill.a = alpha;
-                Background::Color(fill)
-            }),
-            first: square,
-            middle: square,
-            last: square,
-            text_color,
-        };
-
-        Appearance {
-            background: None,
-            border: Border {
-                radius: cosmic.corner_radii.radius_0.into(),
-                ..Default::default()
-            },
-            // No tab underline: the list marks the current page with its fill.
-            active_width: 0.0,
-            active: state(Some(0.20)),
-            inactive: state(None),
-            hover: state(Some(0.30)),
-            pressed: state(Some(0.25)),
+impl NavGroup {
+    fn of(page_id: &str) -> Self {
+        match page_id {
+            "about" | "hardware" => Self::Overview,
+            "network-and-wireless"
+            | "bluetooth"
+            | "display"
+            | "sound"
+            | "input-devices"
+            | "power" => Self::Devices,
+            "desktop" | "panels" | "components" | "keyboard-shortcuts" | "applications" => {
+                Self::Desktop
+            }
+            _ => Self::System,
         }
-    }))
+    }
+
+    fn title(self) -> Option<String> {
+        match self {
+            Self::Overview => None,
+            Self::Devices => Some(crate::fl!("nav-group-devices")),
+            Self::Desktop => Some(crate::fl!("nav-group-desktop")),
+            Self::System => Some(crate::fl!("nav-group-system")),
+        }
+    }
+}
+
+/// WMDE: the full-colour icon of a navigation entry. The pages name symbolic icons for
+/// their own headers and search results; the list draws the colour art of the icon theme,
+/// as the Files sidebar does, and falls back to the page's symbolic icon in a theme that
+/// lacks the colour one.
+fn nav_icon(page_id: &str, symbolic: &str) -> icon::Handle {
+    let colour = match page_id {
+        "about" => "help-about",
+        "hardware" => "hwinfo",
+        "network-and-wireless" => "preferences-system-network",
+        "bluetooth" => "preferences-system-bluetooth",
+        "display" => "preferences-desktop-display",
+        "sound" => "preferences-desktop-sound",
+        "input-devices" => "preferences-desktop-peripherals",
+        "power" => "preferences-system-power",
+        "desktop" => "preferences-desktop-wallpaper",
+        "panels" => "cs-panel",
+        "components" => "preferences-desktop",
+        "keyboard-shortcuts" => "preferences-desktop-keyboard-shortcuts",
+        "applications" => "preferences-desktop-default-applications",
+        "time" => "preferences-system-time",
+        "system" => "preferences-system-users",
+        "accessibility" => "preferences-desktop-accessibility",
+        _ => symbolic,
+    };
+
+    icon::from_name(colour)
+        .prefer_svg(true)
+        .size(16)
+        .fallback(Some(icon::IconFallback::Names(vec![
+            symbolic.to_owned().into(),
+        ])))
+        .handle()
 }

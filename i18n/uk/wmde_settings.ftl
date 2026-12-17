@@ -1149,3 +1149,9 @@ ip-settings-error =
     .prefix = { $family }: неправильна маска або довжина префікса.
     .gateway = { $family }: неправильний шлюз.
     .dns = { $family }: неправильний DNS-сервер.
+
+## WMDE: заголовки груп у бічному списку
+
+nav-group-devices = Мережа та пристрої
+nav-group-desktop = Робоче оточення
+nav-group-system = Система

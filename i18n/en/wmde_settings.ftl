@@ -1308,3 +1308,9 @@ ip-settings-error =
     .prefix = { $family }: invalid subnet mask or prefix length.
     .gateway = { $family }: invalid gateway.
     .dns = { $family }: invalid DNS server.
+
+## WMDE: group headers of the navigation list
+
+nav-group-devices = Network and devices
+nav-group-desktop = Desktop environment
+nav-group-system = System
