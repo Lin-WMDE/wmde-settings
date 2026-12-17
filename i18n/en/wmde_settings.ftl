@@ -121,7 +121,7 @@ xdg-entry-window-management-comment = Super key action, window control options, 
 xdg-entry-window-management-keywords = WMDE;Window;Management;Tiling;Super;Key;
 
 xdg-entry-wired = Wired
-xdg-entry-wired-comment = Wired connections and connection profiles
+xdg-entry-wired-comment = Wired connections and their settings
 xdg-entry-wired-keywords = WMDE;Wired;LAN;Network;Connection;
 
 xdg-entry-wireless = Wi-Fi
@@ -139,7 +139,7 @@ xdg-entry-x11-applications-keywords = WMDE;X11;Application;Game;Compatibility;
 ## Network & Wireless
 
 add-network = Add network
-    .profile = Add profile
+    .profile = Add connection
 add-vpn = Add VPN
 airplane-on = Airplane mode is on.
 cable-unplugged = Cable unplugged
@@ -188,14 +188,14 @@ network-device-state =
     .unmanaged = Unmanaged
     .unplugged = Cable unplugged
 
-remove-connection-dialog = Remove connection profile?
+remove-connection-dialog = Remove connection?
     .vpn-description = You'll need to enter a password again to use this network in the future.
-    .wired-description = You'll need to recreate this profile to use it in the future.
+    .wired-description = You'll need to recreate this connection to use it in the future.
 
 vpn = VPN
     .connections = VPN connections
     .error = Failed to add VPN config
-    .remove = Remove connection profile
+    .remove = Remove connection
     .select-file = Select a VPN configuration file
 
 vpn-error = VPN Error
@@ -219,7 +219,7 @@ wired = Wired
     .adapter = Wired adapter { $id }
     .connections = Wired connections
     .devices = Wired devices
-    .remove = Remove connection profile
+    .remove = Remove connection
 
 wifi = Wi-Fi
     .adapter = Wi-Fi adapter { $id }
@@ -1300,7 +1300,7 @@ ip-settings = Edit IP settings
     .dns-alternate = Alternate DNS
 
 ip-settings-error =
-    .load = Could not read the connection profile.
+    .load = Could not read the connection settings.
     .save = Could not save the settings.
     .apply = The settings are saved but not applied. Reconnect to apply them.
     .no-family = Turn on IPv4 or IPv6.
@@ -1314,3 +1314,45 @@ ip-settings-error =
 nav-group-devices = Network and devices
 nav-group-desktop = Desktop environment
 nav-group-system = System
+
+## WMDE: bridges and VLAN
+
+wired-new-connection = Wired connection { $number }
+wired-bridge-port = This card is a bridge port. Its IP settings are on the Bridges and VLAN page.
+bridges-vlan = Bridges and VLAN
+    .desc = Network bridges for virtual machines, and VLANs
+bridges = Bridges
+    .none = No bridges.
+    .create = Create bridge
+    .port = Port: { $card }
+    .no-port = No port
+    .dismantle = Dismantle bridge
+    .wifi-note = A bridge is built from a wired card only: Wi-Fi does not pass other MAC addresses, so virtual machines would not reach the network through it.
+bridge-dialog = New bridge
+    .name = Name
+    .port = Wired card
+    .copy-ip = Take over the card's IP settings
+    .no-port-note = A bridge without a port connects virtual machines only to each other and to this computer.
+    .create = Create
+dismantle-dialog = Dismantle bridge { $name }?
+    .cards = Card { $cards } will return to its former connection.
+    .no-cards = The bridge will be removed.
+    .vlans = These VLANs will be removed with the bridge: { $vlans }.
+    .confirm = Dismantle
+vlans = VLAN
+    .none = No VLANs.
+    .add = Add VLAN
+    .on = VLAN { $number } on { $parent }
+vlan-dialog = New VLAN
+    .parent = Card or bridge
+    .number = VLAN number
+    .name = Interface name
+    .add = Add
+remove-vlan-dialog = Remove { $name }?
+    .body = The VLAN interface will be removed with its IP settings.
+bridges-error =
+    .name = Name: 1 to 15 Latin letters, digits, "-", "_" or ".".
+    .name-taken = An interface with this name already exists.
+    .number = VLAN number: 1 to 4094.
+    .create = Could not create it.
+    .action = Could not do it.

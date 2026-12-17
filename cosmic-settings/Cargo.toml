@@ -95,6 +95,8 @@ udev = { version = "0.9.3", optional = true }
 upower-zbus = { git = "https://github.com/pop-os/dbus-settings-bindings", optional = true }
 cosmic-bluez-zbus = { git = "https://github.com/pop-os/dbus-settings-bindings", optional = true }
 url = "2.5.9"
+# WMDE: uuids of the connection profiles the network pages create.
+uuid = { version = "1.29", features = ["v4"], optional = true }
 xkb-data = "0.2.2"
 xkeysym = { version = "0.2.1", optional = true }
 zbus = { version = "6.5", default-features = false, features = [
@@ -186,7 +188,13 @@ page-input = [
     "wayland",
 ]
 page-legacy-applications = ["cosmic-comp-config", "dep:cosmic-randr"]
-page-networking = ["xdg-portal", "dep:nmrs", "dep:secret-service", "dep:zbus"]
+page-networking = [
+    "xdg-portal",
+    "dep:nmrs",
+    "dep:secret-service",
+    "dep:uuid",
+    "dep:zbus",
+]
 page-power = ["dep:upower-zbus", "dep:zbus"]
 page-region = [
     "gettext",

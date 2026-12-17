@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 pub mod backend;
+// WMDE: bridges and VLANs, made without nm-connection-editor.
+pub mod bridges;
 // WMDE: own IP settings dialog in place of nm-connection-editor.
 pub mod ip_settings;
 pub mod vpn;
@@ -30,6 +32,8 @@ pub struct Page {
     entity: page::Entity,
     nm_task: Option<tokio::sync::oneshot::Sender<()>>,
     devices: Vec<Arc<network_manager::devices::DeviceInfo>>,
+    /// WMDE: the bridges and VLAN page.
+    bridges: page::Entity,
     vpn: page::Entity,
     wifi: page::Entity,
     wired: page::Entity,
@@ -89,6 +93,7 @@ impl page::Page<crate::pages::Message> for Page {
             wifi_desc = fl!("xdg-entry-wireless-comment");
             wired_desc = fl!("xdg-entry-wired-comment");
             vpn_desc = fl!("xdg-entry-vpn-comment");
+            bridges_desc = fl!("bridges-vlan", "desc");
         });
 
         let device_list = Section::default().descriptions(descriptions).view::<Self>(
@@ -217,6 +222,17 @@ impl page::Page<crate::pages::Message> for Page {
                             device: None,
                         },
                     ))
+                    // WMDE: the bridges and VLAN page.
+                    .push(crate::widget::page_list_item(
+                        fl!("bridges-vlan"),
+                        &descs[bridges_desc],
+                        "",
+                        "network-wired-symbolic",
+                        Message::OpenPage {
+                            page: page.bridges,
+                            device: None,
+                        },
+                    ))
                     .spacing(cosmic::theme::active().cosmic().spacing.space_s);
 
                 Element::from(device_list).map(crate::pages::Message::Networking)
@@ -259,11 +275,13 @@ impl page::AutoBind<crate::pages::Message> for Page {
         mut page: cosmic_settings_page::Insert<crate::pages::Message>,
     ) -> cosmic_settings_page::Insert<crate::pages::Message> {
         let vpn = page.sub_page_with_id::<vpn::Page>();
+        let bridges = page.sub_page_with_id::<bridges::Page>();
         let wifi = page.sub_page_with_id::<wifi::Page>();
         let wired = page.sub_page_with_id::<wired::Page>();
 
         let model = page.model.page_mut::<Self>().unwrap();
         model.vpn = vpn;
+        model.bridges = bridges;
         model.wifi = wifi;
         model.wired = wired;
 
@@ -369,10 +387,6 @@ impl Page {
 
         Task::none()
     }
-}
-
-async fn nm_add_wired() -> Result<(), String> {
-    nm_connection_editor(&["--type=802-3-ethernet", "-c"]).await
 }
 
 async fn nm_add_wifi() -> Result<(), String> {

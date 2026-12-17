@@ -1294,7 +1294,9 @@ fn saved_matches_device(
         _ => false,
     };
 
+    // WMDE: a bridge port belongs to its bridge, not to the card's own list.
     type_matches
+        && controller_of(connection).is_none()
         && connection
             .interface_name
             .as_deref()
@@ -1352,13 +1354,143 @@ fn parse_ipv4_list(addresses: impl IntoIterator<Item = Option<String>>) -> Vec<I
         .collect()
 }
 
-fn slash_path() -> OwnedObjectPath {
+pub(super) fn slash_path() -> OwnedObjectPath {
     OwnedObjectPath::try_from("/").expect("slash is a valid object path")
 }
 
-fn owned_path(path: &str) -> Result<OwnedObjectPath, Error> {
+pub(super) fn owned_path(path: &str) -> Result<OwnedObjectPath, Error> {
     OwnedObjectPath::try_from(path)
         .map_err(|err| Error::Message(format!("invalid object path {path}: {err}")))
+}
+
+/// WMDE: a connection profile in the form `AddConnection` takes and `GetSettings` returns.
+pub type RawSettings = HashMap<String, HashMap<String, OwnedValue>>;
+
+const NM_SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
+const NM_SETTINGS_IFACE: &str = "org.freedesktop.NetworkManager.Settings";
+const NM_SETTINGS_CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
+
+/// WMDE: one setting of a profile section.
+pub fn owned(value: Value<'_>) -> Result<OwnedValue, Error> {
+    OwnedValue::try_from(value).map_err(|err| Error::Message(err.to_string()))
+}
+
+/// WMDE: a profile section from key-value pairs.
+pub fn section<'a>(
+    entries: impl IntoIterator<Item = (&'a str, Value<'a>)>,
+) -> Result<HashMap<String, OwnedValue>, Error> {
+    entries
+        .into_iter()
+        .map(|(key, value)| Ok((key.to_owned(), owned(value)?)))
+        .collect()
+}
+
+/// WMDE: saves a new profile and returns its object path.
+pub async fn add_connection(
+    nm: &NetworkManager,
+    settings: &RawSettings,
+) -> Result<OwnedObjectPath, Error> {
+    let proxy = zbus::Proxy::new(
+        nm.dbus_connection(),
+        NM_DEST,
+        NM_SETTINGS_PATH,
+        NM_SETTINGS_IFACE,
+    )
+    .await?;
+    Ok(proxy.call("AddConnection", &(settings,)).await?)
+}
+
+/// WMDE: deletes a saved profile; an active one goes down with it.
+pub async fn delete_connection(nm: &NetworkManager, path: &OwnedObjectPath) -> Result<(), Error> {
+    let proxy = zbus::Proxy::new(
+        nm.dbus_connection(),
+        NM_DEST,
+        path.clone(),
+        NM_SETTINGS_CONNECTION,
+    )
+    .await?;
+    proxy.call_method("Delete", &()).await?;
+    Ok(())
+}
+
+/// WMDE: activates a saved profile. `device` is `None` for virtual interfaces, whose device
+/// NetworkManager creates itself.
+pub async fn activate(
+    nm: &NetworkManager,
+    connection: OwnedObjectPath,
+    device: Option<OwnedObjectPath>,
+) -> Result<(), Error> {
+    activate_connection(
+        nm,
+        connection,
+        device.unwrap_or_else(slash_path),
+        slash_path(),
+    )
+    .await
+}
+
+/// WMDE: takes a profile down by its uuid.
+pub async fn deactivate(nm: &NetworkManager, uuid: &str) -> Result<(), Error> {
+    deactivate_by_uuid(nm, uuid).await
+}
+
+/// WMDE: the `user.data` pairs of a profile, where WMDE keeps its own marks.
+pub fn user_data(connection: &SavedConnection) -> HashMap<String, String> {
+    connection
+        .get_property(nmrs::models::Property::<OwnedValue>::new("user", "data"))
+        .and_then(|value| HashMap::<String, String>::try_from(value).ok())
+        .unwrap_or_default()
+}
+
+/// WMDE: the controller a port profile belongs to, by uuid or interface name.
+pub fn controller_of(connection: &SavedConnection) -> Option<String> {
+    use nmrs::models::properties::connection::{CONTROLLER, MASTER};
+
+    connection
+        .get_property(CONTROLLER)
+        .or_else(|| connection.get_property(MASTER))
+        .filter(|controller| !controller.is_empty())
+}
+
+/// WMDE: a new Ethernet profile bound to one card, automatic on both families. Returns its uuid.
+pub async fn add_wired_connection(
+    nm: &NetworkManager,
+    interface: &str,
+    name: &str,
+) -> Result<UUID, Error> {
+    let uuid = uuid::Uuid::new_v4().to_string();
+    let settings = RawSettings::from([
+        (
+            "connection".to_owned(),
+            section([
+                ("type", Value::from("802-3-ethernet")),
+                ("id", Value::from(name)),
+                ("uuid", Value::from(uuid.as_str())),
+                ("interface-name", Value::from(interface)),
+                ("autoconnect", Value::from(true)),
+            ])?,
+        ),
+        ("802-3-ethernet".to_owned(), HashMap::new()),
+        (
+            "ipv4".to_owned(),
+            section([("method", Value::from("auto"))])?,
+        ),
+        (
+            "ipv6".to_owned(),
+            section([("method", Value::from("auto"))])?,
+        ),
+    ]);
+
+    add_connection(nm, &settings).await?;
+    Ok(UUID::from(uuid))
+}
+
+/// WMDE: the first name `name(1)`, `name(2)`, ... that is not taken.
+pub fn next_free_name(name: impl Fn(u32) -> String, taken: &[String]) -> String {
+    (1..)
+        .map(name)
+        .find(|candidate| !taken.contains(candidate))
+        .expect("an unbounded range has a free name")
 }
 
 pub mod nm_secret_agent {

@@ -24,7 +24,7 @@ pub type ConnectionId = Arc<str>;
 pub enum Message {
     /// Activate a connection
     Activate(ConnectionId),
-    /// Add a network connection with nm-connection-editor
+    /// WMDE: add an automatic connection on the shown card and open its IP settings.
     AddNetwork,
     /// Cancels an active dialog.
     CancelDialog,
@@ -156,8 +156,7 @@ impl page::Page<crate::pages::Message> for Page {
     fn header_view(&self) -> Option<cosmic::Element<'_, crate::pages::Message>> {
         Some(
             widget::button::standard(fl!("add-network", "profile"))
-                .trailing_icon(icon::from_name("window-pop-out-symbolic"))
-                .on_press(Message::AddNetwork)
+                .on_press_maybe(self.shown_device().map(|_| Message::AddNetwork))
                 .apply(widget::container)
                 .width(Length::Fill)
                 .align_x(Alignment::End)
@@ -273,10 +272,25 @@ impl Page {
             Message::NetworkManager(_event) => (),
 
             Message::AddNetwork => {
+                let (Some(NmState { conn, .. }), Some(device)) =
+                    (self.nm_state.as_ref(), self.shown_device())
+                else {
+                    return Task::none();
+                };
+
+                let nm = conn.clone();
+                let interface = device.interface.clone();
                 return cosmic::task::future(async move {
-                    _ = super::nm_add_wired().await;
-                    // TODO: Update when iced is rebased to use then method.
-                    Message::Refresh
+                    let taken = nm.list_saved_connection_ids().await.unwrap_or_default();
+                    let name = network_manager::next_free_name(
+                        |number| fl!("wired-new-connection", number = number),
+                        &taken,
+                    );
+
+                    match network_manager::add_wired_connection(&nm, &interface, &name).await {
+                        Ok(uuid) => Message::Settings(uuid),
+                        Err(why) => Message::Error(why.to_string()),
+                    }
                 });
             }
 
@@ -406,6 +420,14 @@ impl Page {
         }
 
         Task::none()
+    }
+
+    /// WMDE: the card the page shows: the selected one, or the only one there is.
+    fn shown_device(&self) -> Option<&Arc<network_manager::devices::DeviceInfo>> {
+        let devices = &self.nm_state.as_ref()?.devices;
+        self.active_device
+            .as_ref()
+            .or_else(|| (devices.len() == 1).then(|| devices.first())?)
     }
 
     /// Closes the view more popup and applies any withheld updates.
@@ -592,6 +614,7 @@ fn devices_view() -> Section<crate::pages::Message> {
         settings_txt = fl!("settings");
         disconnect_txt = fl!("disconnect");
         unplugged_txt = fl!("network-device-state", "unplugged");
+        bridge_port_txt = fl!("wired-bridge-port");
     });
 
     Section::default()
@@ -610,6 +633,12 @@ fn devices_view() -> Section<crate::pages::Message> {
                 .active_device
                 .as_ref()
                 .or_else(|| (nm_state.devices.len() == 1).then(|| nm_state.devices.first())?);
+
+            if let Some(device) = active_device
+                && is_bridge_port(device)
+            {
+                view = view.push(widget::text::body(&section.descriptions[bridge_port_txt]));
+            }
 
             view = match active_device {
                 Some(device) => view.push(page.device_view(
@@ -631,6 +660,19 @@ fn devices_view() -> Section<crate::pages::Message> {
             view.spacing(spacing.space_l)
                 .apply(Element::from)
                 .map(crate::pages::Message::Wired)
+        })
+}
+
+/// WMDE: whether the card's active profile is a bridge port, which its own list leaves out.
+fn is_bridge_port(device: &network_manager::devices::DeviceInfo) -> bool {
+    device
+        .active_connection
+        .as_ref()
+        .is_some_and(|(active, _)| {
+            !device
+                .known_connections
+                .iter()
+                .any(|known| known.uuid == active.uuid)
         })
 }
 

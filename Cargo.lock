@@ -8772,6 +8772,7 @@ dependencies = [
  "udev",
  "upower-zbus",
  "url",
+ "uuid",
  "which",
  "wmde-bg-config",
  "wmde-hardware",

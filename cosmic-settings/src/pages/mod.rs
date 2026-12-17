@@ -121,6 +121,8 @@ pub enum Message {
     #[cfg(feature = "page-input")]
     TilingShortcuts(input::keyboard::shortcuts::ShortcutMessage),
     #[cfg(feature = "page-networking")]
+    Bridges(networking::bridges::Message),
+    #[cfg(feature = "page-networking")]
     Vpn(networking::vpn::Message),
     #[cfg(feature = "page-networking")]
     WiFi(networking::wifi::Message),
