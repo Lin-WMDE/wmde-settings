@@ -1,0 +1,1018 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! WMDE: the "Add VPN connection" dialog. L2TP/IPsec, SSTP and IKEv2 are made from a short form
+//! of their own; a missing NetworkManager plugin is installed on request as an optional
+//! component. WireGuard and OpenVPN are handed to their own paths: the WireGuard dialog and the
+//! import of the provider's file.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use cosmic::iced::{Alignment, Length};
+use cosmic::widget::{self, icon, settings};
+use cosmic::{Apply, Element, Task};
+use nmrs::NetworkManager;
+use nmrs::raw::zvariant::Value;
+use secure_string::SecureString;
+
+use super::super::backend::{self, RawSettings, section};
+use super::plugin;
+use crate::pages::applications::optional_components::{Outcome, run_helper};
+
+/// `password-flags` and the other `<secret>-flags`: kept in the profile, asked for every time,
+/// not needed at all.
+const FLAG_KEPT: &str = "0";
+const FLAG_ASKED: &str = "2";
+const FLAG_NOT_REQUIRED: &str = "4";
+
+/// strongswan refuses a shorter pre-shared key.
+const IKE_PSK_MIN: usize = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    L2tp,
+    Sstp,
+    Ikev2,
+    WireGuard,
+    OpenVpn,
+}
+
+impl Kind {
+    const ALL: [Self; 5] = [
+        Self::L2tp,
+        Self::Sstp,
+        Self::Ikev2,
+        Self::WireGuard,
+        Self::OpenVpn,
+    ];
+
+    /// The `name=` of the plugin's `.name` file.
+    fn plugin(self) -> Option<&'static str> {
+        match self {
+            Self::L2tp => Some("l2tp"),
+            Self::Sstp => Some("sstp"),
+            Self::Ikev2 => Some("strongswan"),
+            Self::WireGuard | Self::OpenVpn => None,
+        }
+    }
+
+    fn service(self) -> &'static str {
+        match self {
+            Self::L2tp => "org.freedesktop.NetworkManager.l2tp",
+            Self::Sstp => "org.freedesktop.NetworkManager.sstp",
+            Self::Ikev2 => "org.freedesktop.NetworkManager.strongswan",
+            Self::WireGuard | Self::OpenVpn => "",
+        }
+    }
+
+    /// The optional component that brings the plugin.
+    fn component(self) -> Option<&'static str> {
+        match self {
+            Self::L2tp => Some("vpn-l2tp"),
+            Self::Sstp => Some("vpn-sstp"),
+            Self::Ikev2 => Some("vpn-ikev2"),
+            Self::WireGuard | Self::OpenVpn => None,
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::L2tp => fl!("vpn-add", "l2tp"),
+            Self::Sstp => fl!("vpn-add", "sstp"),
+            Self::Ikev2 => fl!("vpn-add", "ikev2"),
+            Self::WireGuard => fl!("vpn-add", "wireguard"),
+            Self::OpenVpn => fl!("vpn-add", "openvpn"),
+        }
+    }
+}
+
+/// How an L2TP/IPsec machine proves itself to the IPsec gateway.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IpsecAuth {
+    Psk,
+    Certificate,
+}
+
+/// How an IKEv2 user signs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IkeAuth {
+    Eap,
+    Certificate,
+    Psk,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FileField {
+    MachineCa,
+    MachineCert,
+    MachineKey,
+    SstpCa,
+    IkeServerCert,
+    IkeUserCert,
+    IkeUserKey,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Secret {
+    Password,
+    Psk,
+    KeyPassword,
+}
+
+#[derive(Clone, Debug)]
+pub enum Message {
+    Kind(usize),
+    Name(String),
+    Server(String),
+    User(String),
+    Secret(Secret, SecureString),
+    ToggleSecret(Secret),
+    KeepPassword(bool),
+    IpsecAuth(usize),
+    IkeAuth(usize),
+    PickFile(FileField),
+    File(FileField, Option<PathBuf>),
+    ClearFile(FileField),
+    IgnoreCert(bool),
+    Advanced(bool),
+    Ike(String),
+    Esp(String),
+    Install,
+    Installed(Outcome),
+    Create,
+    Created(Result<(), String>),
+    /// WireGuard or OpenVPN is chosen: the page opens its own way for it.
+    Continue(Kind),
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Problem {
+    /// A required field is still empty: the button is off, nothing is said.
+    Missing,
+    Server,
+    IkePsk,
+}
+
+#[derive(Debug)]
+pub struct Editor {
+    kind: Kind,
+    kinds: Vec<String>,
+    /// `name=` of the installed plugins.
+    installed: Vec<String>,
+    name: String,
+    server: String,
+    user: String,
+    password: SecureString,
+    psk: SecureString,
+    key_password: SecureString,
+    hidden: [bool; 3],
+    keep_password: bool,
+    ipsec_auth: IpsecAuth,
+    ipsec_choices: Vec<String>,
+    ike_auth: IkeAuth,
+    ike_choices: Vec<String>,
+    files: HashMap<FileField, PathBuf>,
+    ignore_cert: bool,
+    advanced: bool,
+    ike: String,
+    esp: String,
+    installing: bool,
+    busy: bool,
+    error: Option<String>,
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Self {
+            kind: Kind::L2tp,
+            kinds: Kind::ALL.iter().map(|kind| kind.label()).collect(),
+            installed: plugin::plugin_names(),
+            name: String::new(),
+            server: String::new(),
+            user: String::new(),
+            password: SecureString::from(String::new()),
+            psk: SecureString::from(String::new()),
+            key_password: SecureString::from(String::new()),
+            hidden: [true; 3],
+            keep_password: true,
+            ipsec_auth: IpsecAuth::Psk,
+            ipsec_choices: vec![fl!("vpn-add", "psk"), fl!("vpn-add", "certificate")],
+            ike_auth: IkeAuth::Eap,
+            ike_choices: vec![
+                fl!("vpn-add", "eap"),
+                fl!("vpn-add", "certificate"),
+                fl!("vpn-add", "psk"),
+            ],
+            files: HashMap::new(),
+            ignore_cert: false,
+            advanced: false,
+            ike: String::new(),
+            esp: String::new(),
+            installing: false,
+            busy: false,
+            error: None,
+        }
+    }
+}
+
+/// Handles a dialog message. `editor` becomes `None` when the dialog closes. `Created(Ok)` and
+/// `Continue` also concern the page.
+pub fn update(
+    editor: &mut Option<Editor>,
+    nm: Option<&NetworkManager>,
+    message: Message,
+) -> Task<Message> {
+    let Some(form) = editor.as_mut() else {
+        return Task::none();
+    };
+
+    match message {
+        Message::Kind(index) => {
+            if let Some(kind) = Kind::ALL.get(index) {
+                form.kind = *kind;
+                form.error = None;
+            }
+        }
+        Message::Name(text) => form.name = text,
+        Message::Server(text) => form.server = text,
+        Message::User(text) => form.user = text,
+        Message::Secret(which, value) => *form.secret_mut(which) = value,
+        Message::ToggleSecret(which) => form.hidden[which as usize] ^= true,
+        Message::KeepPassword(keep) => form.keep_password = keep,
+        Message::IpsecAuth(index) => {
+            form.ipsec_auth = [IpsecAuth::Psk, IpsecAuth::Certificate][index.min(1)];
+        }
+        Message::IkeAuth(index) => {
+            form.ike_auth = [IkeAuth::Eap, IkeAuth::Certificate, IkeAuth::Psk][index.min(2)];
+        }
+        Message::PickFile(field) => return pick_file(field),
+        Message::File(field, Some(path)) => {
+            form.files.insert(field, path);
+        }
+        Message::File(_, None) => (),
+        Message::ClearFile(field) => {
+            form.files.remove(&field);
+        }
+        Message::IgnoreCert(ignore) => form.ignore_cert = ignore,
+        Message::Advanced(open) => form.advanced = open,
+        Message::Ike(text) => form.ike = text,
+        Message::Esp(text) => form.esp = text,
+
+        Message::Install => {
+            let Some(component) = form.kind.component() else {
+                return Task::none();
+            };
+            form.installing = true;
+            form.error = None;
+            return cosmic::task::future(async move {
+                Message::Installed(run_helper(Vec::new(), vec![component.to_owned()], None).await)
+            });
+        }
+        Message::Installed(outcome) => {
+            form.installing = false;
+            form.installed = plugin::plugin_names();
+            let plugin_there = form
+                .kind
+                .plugin()
+                .is_some_and(|name| form.installed.iter().any(|n| n == name));
+            form.error = match outcome {
+                Outcome::Done(_) if plugin_there => None,
+                Outcome::Done(_) => {
+                    tracing::error!(kind = ?form.kind, "installed, but the VPN plugin is not there");
+                    Some(fl!("vpn-add-error", "not-seen"))
+                }
+                Outcome::Cancelled => None,
+                Outcome::NotAuthorized => Some(fl!("vpn-add-error", "not-authorized")),
+                Outcome::Busy => Some(fl!("vpn-add-error", "busy")),
+                Outcome::Failed(why) => {
+                    tracing::error!(why, "failed to install the VPN plugin");
+                    Some(fl!("vpn-add-error", "install"))
+                }
+            };
+        }
+
+        Message::Create => {
+            let (Some(nm), false) = (nm.cloned(), form.busy) else {
+                return Task::none();
+            };
+            if form.check().is_err() {
+                return Task::none();
+            }
+            let settings = match form.settings() {
+                Ok(settings) => settings,
+                Err(why) => {
+                    tracing::error!(why, "failed to build the VPN profile");
+                    form.error = Some(fl!("vpn-add-error", "create"));
+                    return Task::none();
+                }
+            };
+
+            form.busy = true;
+            form.error = None;
+            return cosmic::task::future(async move {
+                Message::Created(
+                    backend::add_connection(&nm, &settings)
+                        .await
+                        .map(|_| ())
+                        .map_err(|why| why.to_string()),
+                )
+            });
+        }
+        Message::Created(Ok(())) | Message::Cancel | Message::Continue(_) => *editor = None,
+        Message::Created(Err(why)) => {
+            tracing::error!(why, "failed to save the VPN connection");
+            form.busy = false;
+            form.error = Some(fl!("vpn-add-error", "create"));
+        }
+    }
+
+    Task::none()
+}
+
+impl Editor {
+    fn secret(&self, which: Secret) -> &SecureString {
+        match which {
+            Secret::Password => &self.password,
+            Secret::Psk => &self.psk,
+            Secret::KeyPassword => &self.key_password,
+        }
+    }
+
+    fn secret_mut(&mut self, which: Secret) -> &mut SecureString {
+        match which {
+            Secret::Password => &mut self.password,
+            Secret::Psk => &mut self.psk,
+            Secret::KeyPassword => &mut self.key_password,
+        }
+    }
+
+    fn plugin_missing(&self) -> bool {
+        self.kind
+            .plugin()
+            .is_some_and(|name| !self.installed.iter().any(|n| n == name))
+    }
+
+    fn file(&self, field: FileField) -> Option<&PathBuf> {
+        self.files.get(&field)
+    }
+
+    /// Whether the form can be saved; `Err(Missing)` keeps the button off without a word.
+    fn check(&self) -> Result<(), Problem> {
+        let required = |text: &str| {
+            if text.trim().is_empty() {
+                Err(Problem::Missing)
+            } else {
+                Ok(())
+            }
+        };
+        let file = |field| self.file(field).map(|_| ()).ok_or(Problem::Missing);
+
+        required(&self.name)?;
+        required(&self.server)?;
+        if self.server.trim().contains(char::is_whitespace) {
+            return Err(Problem::Server);
+        }
+
+        match self.kind {
+            Kind::L2tp => {
+                required(&self.user)?;
+                match self.ipsec_auth {
+                    IpsecAuth::Psk => required(self.psk.unsecure()),
+                    IpsecAuth::Certificate => {
+                        file(FileField::MachineCert)?;
+                        file(FileField::MachineKey)
+                    }
+                }
+            }
+            Kind::Sstp => required(&self.user),
+            Kind::Ikev2 => match self.ike_auth {
+                IkeAuth::Eap => required(&self.user),
+                IkeAuth::Certificate => {
+                    file(FileField::IkeUserCert)?;
+                    file(FileField::IkeUserKey)
+                }
+                IkeAuth::Psk => {
+                    required(self.psk.unsecure())?;
+                    if self.psk.unsecure().len() < IKE_PSK_MIN {
+                        Err(Problem::IkePsk)
+                    } else {
+                        Ok(())
+                    }
+                }
+            },
+            Kind::WireGuard | Kind::OpenVpn => Ok(()),
+        }
+    }
+
+    /// The profile as `AddConnection` takes it. Every secret of the plugin gets its flags
+    /// written out, `4` for those this way of signing in does not use: the network applet asks
+    /// for exactly the secrets flagged `1` or `2`.
+    fn settings(&self) -> Result<RawSettings, String> {
+        let mut data: HashMap<String, String> = HashMap::new();
+        let mut secrets: HashMap<String, String> = HashMap::new();
+        let set = |data: &mut HashMap<String, String>, key: &str, value: &str| {
+            data.insert(key.to_owned(), value.to_owned());
+        };
+
+        let server = self.server.trim();
+        let user = self.user.trim();
+        let path = |field| {
+            self.file(field)
+                .map(|path| path.to_string_lossy().into_owned())
+        };
+
+        // The user's password: kept in the profile, or asked for every time.
+        let password = |data: &mut HashMap<String, String>,
+                        secrets: &mut HashMap<String, String>| {
+            if self.keep_password {
+                set(data, "password-flags", FLAG_KEPT);
+                if !self.password.unsecure().is_empty() {
+                    secrets.insert("password".to_owned(), self.password.unsecure().to_owned());
+                }
+            } else {
+                set(data, "password-flags", FLAG_ASKED);
+            }
+        };
+
+        // A key's password is kept when given; an unencrypted key needs none.
+        let key_password = |flags: &str,
+                            secret: &str,
+                            data: &mut HashMap<String, String>,
+                            secrets: &mut HashMap<String, String>| {
+            if self.key_password.unsecure().is_empty() {
+                set(data, flags, FLAG_NOT_REQUIRED);
+            } else {
+                set(data, flags, FLAG_KEPT);
+                secrets.insert(secret.to_owned(), self.key_password.unsecure().to_owned());
+            }
+        };
+
+        let unused = |data: &mut HashMap<String, String>, flags: &[&str]| {
+            for key in flags {
+                set(data, key, FLAG_NOT_REQUIRED);
+            }
+        };
+
+        match self.kind {
+            Kind::L2tp => {
+                unused(
+                    &mut data,
+                    &[
+                        "ipsec-psk-flags",
+                        "machine-certpass-flags",
+                        "user-certpass-flags",
+                    ],
+                );
+                set(&mut data, "gateway", server);
+                set(&mut data, "user", user);
+                set(&mut data, "user-auth-type", "password");
+                set(&mut data, "ipsec-enabled", "yes");
+                match self.ipsec_auth {
+                    // The PSK lives in the profile: NetworkManager then asks an agent only for
+                    // the user's password.
+                    IpsecAuth::Psk => {
+                        set(&mut data, "machine-auth-type", "psk");
+                        set(&mut data, "ipsec-psk-flags", FLAG_KEPT);
+                        secrets.insert("ipsec-psk".to_owned(), self.psk.unsecure().to_owned());
+                    }
+                    IpsecAuth::Certificate => {
+                        set(&mut data, "machine-auth-type", "tls");
+                        for (field, key) in [
+                            (FileField::MachineCa, "machine-ca"),
+                            (FileField::MachineCert, "machine-cert"),
+                            (FileField::MachineKey, "machine-key"),
+                        ] {
+                            if let Some(path) = path(field) {
+                                set(&mut data, key, &path);
+                            }
+                        }
+                        key_password(
+                            "machine-certpass-flags",
+                            "machine-certpass",
+                            &mut data,
+                            &mut secrets,
+                        );
+                    }
+                }
+                if self.advanced {
+                    if !self.ike.trim().is_empty() {
+                        set(&mut data, "ipsec-ike", self.ike.trim());
+                    }
+                    if !self.esp.trim().is_empty() {
+                        set(&mut data, "ipsec-esp", self.esp.trim());
+                    }
+                }
+                password(&mut data, &mut secrets);
+            }
+
+            Kind::Sstp => {
+                unused(
+                    &mut data,
+                    &["tls-user-key-secret-flags", "proxy-password-flags"],
+                );
+                set(&mut data, "gateway", server);
+                set(&mut data, "user", user);
+                if self.ignore_cert {
+                    set(&mut data, "ignore-cert-warn", "yes");
+                } else if let Some(path) = path(FileField::SstpCa) {
+                    set(&mut data, "ca-cert", &path);
+                }
+                password(&mut data, &mut secrets);
+            }
+
+            Kind::Ikev2 => {
+                unused(&mut data, &["password-flags", "userkey-password-flags"]);
+                set(&mut data, "address", server);
+                set(&mut data, "virtual", "yes");
+                if let Some(path) = path(FileField::IkeServerCert) {
+                    set(&mut data, "certificate", &path);
+                }
+                match self.ike_auth {
+                    IkeAuth::Eap => {
+                        set(&mut data, "method", "eap");
+                        set(&mut data, "user", user);
+                        password(&mut data, &mut secrets);
+                    }
+                    IkeAuth::Certificate => {
+                        set(&mut data, "method", "cert");
+                        set(&mut data, "cert-source", "file");
+                        if let Some(path) = path(FileField::IkeUserCert) {
+                            set(&mut data, "usercert", &path);
+                        }
+                        if let Some(path) = path(FileField::IkeUserKey) {
+                            set(&mut data, "userkey", &path);
+                        }
+                        key_password(
+                            "userkey-password-flags",
+                            "userkey-password",
+                            &mut data,
+                            &mut secrets,
+                        );
+                    }
+                    // strongswan takes the PSK as the `password` secret.
+                    IkeAuth::Psk => {
+                        set(&mut data, "method", "psk");
+                        set(&mut data, "password-flags", FLAG_KEPT);
+                        secrets.insert("password".to_owned(), self.psk.unsecure().to_owned());
+                    }
+                }
+                if self.advanced && (!self.ike.trim().is_empty() || !self.esp.trim().is_empty()) {
+                    set(&mut data, "proposal", "yes");
+                    set(&mut data, "ike", self.ike.trim());
+                    set(&mut data, "esp", self.esp.trim());
+                }
+            }
+
+            Kind::WireGuard | Kind::OpenVpn => return Err("not a form of its own".to_owned()),
+        }
+
+        let owned = |value: Value<'_>| backend::owned(value).map_err(|why| why.to_string());
+        let mut vpn = section([("service-type", Value::from(self.kind.service()))])
+            .map_err(|why| why.to_string())?;
+        vpn.insert("data".into(), owned(Value::from(data))?);
+        if !secrets.is_empty() {
+            vpn.insert("secrets".into(), owned(Value::from(secrets))?);
+        }
+
+        let auto = || section([("method", Value::from("auto"))]).map_err(|why| why.to_string());
+        Ok(RawSettings::from([
+            (
+                "connection".to_owned(),
+                section([
+                    ("type", Value::from("vpn")),
+                    ("id", Value::from(self.name.trim())),
+                    ("uuid", Value::from(uuid::Uuid::new_v4().to_string())),
+                    ("autoconnect", Value::from(false)),
+                ])
+                .map_err(|why| why.to_string())?,
+            ),
+            ("vpn".to_owned(), vpn),
+            ("ipv4".to_owned(), auto()?),
+            ("ipv6".to_owned(), auto()?),
+        ]))
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        let spacing = cosmic::theme::spacing();
+        let mut dialog = widget::dialog()
+            .title(fl!("vpn-add"))
+            .icon(icon::from_name("network-vpn-symbolic").size(64))
+            .secondary_action(widget::button::standard(fl!("cancel")).on_press(Message::Cancel));
+
+        let kind_index = Kind::ALL.iter().position(|kind| *kind == self.kind);
+        let mut content = widget::column::with_capacity(6)
+            .spacing(spacing.space_s)
+            .push(widget::list_column().add(settings::item(
+                fl!("vpn-add", "type"),
+                widget::dropdown(self.kinds.as_slice(), kind_index, Message::Kind),
+            )));
+
+        let mut primary = None;
+        match self.kind {
+            Kind::WireGuard => {
+                content = content.push(widget::text::body(fl!("vpn-add", "wireguard-note")));
+                primary = Some(
+                    widget::button::suggested(fl!("vpn-add", "next"))
+                        .on_press(Message::Continue(Kind::WireGuard)),
+                );
+            }
+            Kind::OpenVpn => {
+                content = content.push(widget::text::body(fl!("vpn-add", "openvpn-note")));
+                primary = Some(
+                    widget::button::suggested(fl!("vpn-add", "choose-file"))
+                        .on_press(Message::Continue(Kind::OpenVpn)),
+                );
+            }
+            _ if self.plugin_missing() => {
+                let label = self.kind.label();
+                content = content
+                    .push(widget::text::body(fl!(
+                        "vpn-add",
+                        "missing",
+                        kind = label.as_str()
+                    )))
+                    .push(
+                        widget::button::standard(if self.installing {
+                            fl!("vpn-add", "installing")
+                        } else {
+                            fl!("vpn-add", "install", kind = label.as_str())
+                        })
+                        .leading_icon(icon::from_name("system-software-install-symbolic"))
+                        .on_press_maybe((!self.installing).then_some(Message::Install)),
+                    );
+            }
+            _ => {
+                content = self.form_view(content);
+                primary = Some(
+                    widget::button::suggested(fl!("vpn-add", "create")).on_press_maybe(
+                        (self.check().is_ok() && !self.busy).then_some(Message::Create),
+                    ),
+                );
+            }
+        }
+
+        let problem_text = match self.check() {
+            Err(Problem::Server) if !self.plugin_missing() => Some(fl!("vpn-add-error", "server")),
+            Err(Problem::IkePsk) if !self.plugin_missing() => {
+                Some(fl!("vpn-add-error", "ike-psk", length = IKE_PSK_MIN))
+            }
+            _ => None,
+        };
+        if let Some(message) = problem_text.or_else(|| self.error.clone()) {
+            content = content.push(error_text(message));
+        }
+
+        dialog = dialog.control(
+            widget::scrollable(content)
+                .apply(widget::container)
+                .max_height(480.0),
+        );
+        if let Some(primary) = primary {
+            dialog = dialog.primary_action(primary);
+        }
+        dialog.into()
+    }
+
+    fn form_view<'a>(
+        &'a self,
+        content: widget::Column<'a, Message, cosmic::Theme>,
+    ) -> widget::Column<'a, Message, cosmic::Theme> {
+        let text = |label: String,
+                    value: &'a str,
+                    placeholder: &'static str,
+                    message: fn(String) -> Message| {
+            settings::item(
+                label,
+                widget::text_input(placeholder, value)
+                    .on_input(message)
+                    .width(Length::Fixed(260.0)),
+            )
+        };
+
+        let main = widget::list_column()
+            .add(text(fl!("vpn-add", "name"), &self.name, "", Message::Name))
+            .add(text(
+                fl!("vpn-add", "server"),
+                &self.server,
+                "vpn.example.com",
+                Message::Server,
+            ));
+
+        let mut content = content.push(main);
+
+        let user_and_password = |with_user: bool| {
+            let mut list = widget::list_column();
+            if with_user {
+                list = list.add(text(fl!("vpn-add", "user"), &self.user, "", Message::User));
+            }
+            list = list
+                .add(
+                    settings::item::builder(fl!("vpn-add", "keep-password")).radio(
+                        true,
+                        Some(self.keep_password),
+                        Message::KeepPassword,
+                    ),
+                )
+                .add(
+                    settings::item::builder(fl!("vpn-add", "ask-password")).radio(
+                        false,
+                        Some(self.keep_password),
+                        Message::KeepPassword,
+                    ),
+                );
+            if self.keep_password {
+                list = list.add(self.secret_row(fl!("vpn-add", "password"), Secret::Password));
+            }
+            list
+        };
+
+        match self.kind {
+            Kind::L2tp => {
+                content = content.push(user_and_password(true));
+                let mut ipsec = widget::list_column().add(settings::item(
+                    fl!("vpn-add", "ipsec"),
+                    widget::dropdown(
+                        self.ipsec_choices.as_slice(),
+                        Some(self.ipsec_auth as usize),
+                        Message::IpsecAuth,
+                    ),
+                ));
+                ipsec = match self.ipsec_auth {
+                    IpsecAuth::Psk => {
+                        ipsec.add(self.secret_row(fl!("vpn-add", "psk-value"), Secret::Psk))
+                    }
+                    IpsecAuth::Certificate => ipsec
+                        .add(self.file_row(fl!("vpn-add", "ca-cert"), FileField::MachineCa))
+                        .add(self.file_row(fl!("vpn-add", "machine-cert"), FileField::MachineCert))
+                        .add(self.file_row(fl!("vpn-add", "key"), FileField::MachineKey))
+                        .add(self.secret_row(fl!("vpn-add", "key-password"), Secret::KeyPassword)),
+                };
+                content = content.push(ipsec).push(self.advanced_view(true));
+            }
+
+            Kind::Sstp => {
+                content = content.push(user_and_password(true));
+                let mut server = widget::list_column();
+                if !self.ignore_cert {
+                    server =
+                        server.add(self.file_row(fl!("vpn-add", "ca-cert"), FileField::SstpCa));
+                }
+                server = server.add(
+                    settings::item::builder(fl!("vpn-add", "ignore-cert"))
+                        .toggler(self.ignore_cert, Message::IgnoreCert),
+                );
+                content = content.push(server);
+                if self.ignore_cert {
+                    content = content.push(error_text(fl!("vpn-add", "ignore-cert-warning")));
+                } else {
+                    content = content.push(widget::text::caption(fl!("vpn-add", "system-ca")));
+                }
+            }
+
+            Kind::Ikev2 => {
+                content = content.push(widget::list_column().add(settings::item(
+                    fl!("vpn-add", "sign-in"),
+                    widget::dropdown(
+                        self.ike_choices.as_slice(),
+                        Some(self.ike_auth as usize),
+                        Message::IkeAuth,
+                    ),
+                )));
+                content = match self.ike_auth {
+                    IkeAuth::Eap => content.push(user_and_password(true)),
+                    IkeAuth::Certificate => content.push(
+                        widget::list_column()
+                            .add(self.file_row(fl!("vpn-add", "user-cert"), FileField::IkeUserCert))
+                            .add(self.file_row(fl!("vpn-add", "key"), FileField::IkeUserKey))
+                            .add(
+                                self.secret_row(
+                                    fl!("vpn-add", "key-password"),
+                                    Secret::KeyPassword,
+                                ),
+                            ),
+                    ),
+                    IkeAuth::Psk => content.push(
+                        widget::list_column()
+                            .add(self.secret_row(fl!("vpn-add", "psk-value"), Secret::Psk)),
+                    ),
+                };
+                content = content
+                    .push(widget::list_column().add(
+                        self.file_row(fl!("vpn-add", "server-cert"), FileField::IkeServerCert),
+                    ))
+                    .push(widget::text::caption(fl!("vpn-add", "system-ca")))
+                    .push(self.advanced_view(false));
+            }
+
+            Kind::WireGuard | Kind::OpenVpn => (),
+        }
+
+        content
+    }
+
+    fn advanced_view(&self, l2tp: bool) -> Element<'_, Message> {
+        let mut list = widget::list_column().add(
+            settings::item::builder(fl!("vpn-add", "advanced"))
+                .toggler(self.advanced, Message::Advanced),
+        );
+        if self.advanced {
+            let placeholder = if l2tp {
+                ("aes256-sha2_256-modp2048", "aes256-sha2_256")
+            } else {
+                ("aes256-sha256-modp2048", "aes256-sha256")
+            };
+            list = list
+                .add(settings::item(
+                    fl!("vpn-add", "ike"),
+                    widget::text_input(placeholder.0, self.ike.as_str())
+                        .on_input(Message::Ike)
+                        .width(Length::Fixed(260.0)),
+                ))
+                .add(settings::item(
+                    fl!("vpn-add", "esp"),
+                    widget::text_input(placeholder.1, self.esp.as_str())
+                        .on_input(Message::Esp)
+                        .width(Length::Fixed(260.0)),
+                ));
+        }
+        list.into()
+    }
+
+    fn secret_row(&self, label: String, which: Secret) -> Element<'_, Message> {
+        settings::item(
+            label,
+            widget::text_input::secure_input(
+                "",
+                self.secret(which).unsecure(),
+                Some(Message::ToggleSecret(which)),
+                self.hidden[which as usize],
+            )
+            .on_input(move |value| Message::Secret(which, SecureString::from(value)))
+            .width(Length::Fixed(260.0)),
+        )
+        .into()
+    }
+
+    fn file_row(&self, label: String, field: FileField) -> Element<'_, Message> {
+        let name = self
+            .file(field)
+            .and_then(|path| path.file_name())
+            .map_or_else(
+                || fl!("vpn-add", "no-file"),
+                |name| name.to_string_lossy().into_owned(),
+            );
+
+        let mut row = widget::row::with_capacity(3)
+            .push(widget::text::body(name))
+            .push(
+                widget::button::standard(fl!("vpn-add", "choose"))
+                    .on_press(Message::PickFile(field)),
+            )
+            .spacing(cosmic::theme::spacing().space_xxs)
+            .align_y(Alignment::Center);
+        if self.file(field).is_some() {
+            row = row.push(
+                widget::button::icon(icon::from_name("edit-clear-symbolic"))
+                    .on_press(Message::ClearFile(field)),
+            );
+        }
+
+        settings::item(label, row).into()
+    }
+}
+
+fn error_text<'a>(message: String) -> Element<'a, Message> {
+    widget::text::body(message)
+        .class(cosmic::theme::Text::Color(
+            cosmic::theme::active()
+                .cosmic()
+                .destructive_text_color()
+                .into(),
+        ))
+        .into()
+}
+
+fn pick_file(field: FileField) -> Task<Message> {
+    let dir = dirs::home_dir().unwrap_or_default();
+    cosmic::dialog::file_chooser::open::Dialog::new()
+        .directory(dir)
+        .title(fl!("vpn-add", "choose-file-title"))
+        .open_file()
+        .apply(cosmic::task::future)
+        .map(move |result| match result {
+            Ok(response) => Message::File(field, response.url().to_file_path().ok()),
+            Err(cosmic::dialog::file_chooser::Error::Cancelled) => Message::File(field, None),
+            Err(why) => {
+                tracing::error!(%why, "file chooser failed");
+                Message::File(field, None)
+            }
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data(settings: &RawSettings) -> HashMap<String, String> {
+        let value = settings["vpn"]["data"].try_clone().unwrap();
+        HashMap::<String, String>::try_from(value).unwrap()
+    }
+
+    fn secrets(settings: &RawSettings) -> HashMap<String, String> {
+        settings["vpn"]
+            .get("secrets")
+            .map(|value| HashMap::<String, String>::try_from(value.try_clone().unwrap()).unwrap())
+            .unwrap_or_default()
+    }
+
+    fn editor(kind: Kind) -> Editor {
+        Editor {
+            kind,
+            installed: vec!["l2tp".into(), "sstp".into(), "strongswan".into()],
+            name: "Office".into(),
+            server: "vpn.example.com".into(),
+            user: "anna".into(),
+            password: SecureString::from("secret".to_owned()),
+            ..Editor::default()
+        }
+    }
+
+    #[test]
+    fn l2tp_keeps_the_psk_in_the_profile() {
+        let mut form = editor(Kind::L2tp);
+        assert_eq!(form.check(), Err(Problem::Missing));
+        form.psk = SecureString::from("shared".to_owned());
+        assert_eq!(form.check(), Ok(()));
+
+        let settings = form.settings().unwrap();
+        let data = data(&settings);
+        assert_eq!(data["gateway"], "vpn.example.com");
+        assert_eq!(data["ipsec-enabled"], "yes");
+        assert_eq!(data["machine-auth-type"], "psk");
+        assert_eq!(data["ipsec-psk-flags"], FLAG_KEPT);
+        assert_eq!(data["password-flags"], FLAG_KEPT);
+        assert_eq!(data["machine-certpass-flags"], FLAG_NOT_REQUIRED);
+        assert_eq!(data["user-certpass-flags"], FLAG_NOT_REQUIRED);
+        let secrets = secrets(&settings);
+        assert_eq!(secrets["ipsec-psk"], "shared");
+        assert_eq!(secrets["password"], "secret");
+    }
+
+    #[test]
+    fn an_asked_password_is_not_stored() {
+        let mut form = editor(Kind::Sstp);
+        form.keep_password = false;
+        let settings = form.settings().unwrap();
+        assert_eq!(data(&settings)["password-flags"], FLAG_ASKED);
+        assert!(!secrets(&settings).contains_key("password"));
+    }
+
+    #[test]
+    fn sstp_server_check() {
+        let mut form = editor(Kind::Sstp);
+        form.ignore_cert = true;
+        form.files
+            .insert(FileField::SstpCa, PathBuf::from("/tmp/ca.pem"));
+        let data = data(&form.settings().unwrap());
+        assert_eq!(data["ignore-cert-warn"], "yes");
+        assert!(!data.contains_key("ca-cert"));
+    }
+
+    #[test]
+    fn ikev2_methods() {
+        let mut form = editor(Kind::Ikev2);
+        let data_eap = data(&form.settings().unwrap());
+        assert_eq!(data_eap["method"], "eap");
+        assert_eq!(data_eap["address"], "vpn.example.com");
+        assert!(!data_eap.contains_key("certificate"));
+
+        form.ike_auth = IkeAuth::Psk;
+        form.psk = SecureString::from("too short".to_owned());
+        assert_eq!(form.check(), Err(Problem::IkePsk));
+        form.psk = SecureString::from("a".repeat(IKE_PSK_MIN));
+        assert_eq!(form.check(), Ok(()));
+        let settings = form.settings().unwrap();
+        assert_eq!(data(&settings)["method"], "psk");
+        assert_eq!(secrets(&settings)["password"], "a".repeat(IKE_PSK_MIN));
+
+        form.ike_auth = IkeAuth::Certificate;
+        assert_eq!(form.check(), Err(Problem::Missing));
+        form.files
+            .insert(FileField::IkeUserCert, PathBuf::from("/c.pem"));
+        form.files
+            .insert(FileField::IkeUserKey, PathBuf::from("/k.pem"));
+        form.key_password = SecureString::from(String::new());
+        let data = data(&form.settings().unwrap());
+        assert_eq!(data["userkey-password-flags"], FLAG_NOT_REQUIRED);
+        assert_eq!(data["password-flags"], FLAG_NOT_REQUIRED);
+        assert_eq!(data["usercert"], "/c.pem");
+    }
+
+    #[test]
+    fn servers_have_no_blanks() {
+        let mut form = editor(Kind::Sstp);
+        form.server = "vpn example".into();
+        assert_eq!(form.check(), Err(Problem::Server));
+    }
+}

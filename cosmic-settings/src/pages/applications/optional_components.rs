@@ -477,7 +477,12 @@ fn watch() -> Task<crate::pages::Message> {
     })
 }
 
-async fn run_helper(remove: Vec<String>, install: Vec<String>, after: Option<After>) -> Outcome {
+/// Also used by the VPN dialog to install a VPN plugin component.
+pub(crate) async fn run_helper(
+    remove: Vec<String>,
+    install: Vec<String>,
+    after: Option<After>,
+) -> Outcome {
     // pkexec answers 127 for a missing program as for a refusal; say which it is.
     if !Path::new(components::HELPER_PATH).exists() {
         tracing::error!(

@@ -24,7 +24,8 @@ use super::backend::nm_secret_agent::{self, PasswordFlag};
 use super::backend::{NetworkManagerState, UUID};
 use crate::pages::networking::SecretSender;
 
-// WMDE: own dialogs in place of nm-connection-editor: WireGuard, and VPN plugins.
+// WMDE: own dialogs in place of nm-connection-editor: adding a VPN, WireGuard, VPN plugins.
+mod form;
 mod plugin;
 mod wireguard;
 
@@ -93,6 +94,10 @@ pub enum Message {
     WireGuard(wireguard::Message),
     /// WMDE: a message of the VPN plugin dialog.
     Plugin(plugin::Message),
+    /// WMDE: open the "Add VPN connection" dialog.
+    AddVpn,
+    /// WMDE: a message of the "Add VPN connection" dialog.
+    Form(form::Message),
     /// Update the text input for the wireguard device name
     WireGuardDeviceInput(String),
 }
@@ -207,6 +212,8 @@ pub struct Page {
     wg_editor: Option<wireguard::Editor>,
     /// WMDE: the open VPN plugin dialog.
     plugin_editor: Option<plugin::Editor>,
+    /// WMDE: the open "Add VPN connection" dialog.
+    form_editor: Option<form::Editor>,
     /// Withhold device update if the view more popup is shown.
     withheld_devices: Option<Vec<network_manager::devices::DeviceInfo>>,
     /// Withhold active connections update if the view more popup is shown.
@@ -239,6 +246,15 @@ impl page::Page<crate::pages::Message> for Page {
                 editor
                     .view()
                     .map(Message::WireGuard)
+                    .map(crate::pages::Message::Vpn),
+            );
+        }
+
+        if let Some(editor) = self.form_editor.as_ref() {
+            return Some(
+                editor
+                    .view()
+                    .map(Message::Form)
                     .map(crate::pages::Message::Vpn),
             );
         }
@@ -388,14 +404,14 @@ impl page::Page<crate::pages::Message> for Page {
     }
 
     fn header_view(&self) -> Option<Element<'_, crate::pages::Message>> {
-        // WMDE: import from a file, or make a WireGuard connection in place.
+        // WMDE: add a connection from a form, or import the provider's file.
         Some(
             widget::row::with_capacity(2)
-                .push(widget::button::standard(fl!("vpn-import")).on_press(Message::AddNetwork))
                 .push(
-                    widget::button::standard(fl!("wireguard-editor", "new"))
-                        .on_press_maybe(self.nm_state.is_some().then_some(Message::NewWireGuard)),
+                    widget::button::standard(fl!("vpn-add"))
+                        .on_press_maybe(self.nm_state.is_some().then_some(Message::AddVpn)),
                 )
+                .push(widget::button::standard(fl!("vpn-import")).on_press(Message::AddNetwork))
                 .spacing(cosmic::theme::spacing().space_xs)
                 .apply(widget::container)
                 .width(Length::Fill)
@@ -438,6 +454,7 @@ impl page::Page<crate::pages::Message> for Page {
         self.dialog = None;
         self.wg_editor = None;
         self.plugin_editor = None;
+        self.form_editor = None;
 
         if let Some(cancel) = self.nm_task.take() {
             _ = cancel.send(());
@@ -547,6 +564,22 @@ impl Page {
             }
             Message::OpenNewWireGuard(interface) => {
                 self.wg_editor = Some(wireguard::Editor::new(interface));
+            }
+            Message::AddVpn => self.form_editor = Some(form::Editor::default()),
+            Message::Form(message) => {
+                let next = match &message {
+                    form::Message::Created(Ok(())) => Some(Message::Refresh),
+                    form::Message::Continue(form::Kind::WireGuard) => Some(Message::NewWireGuard),
+                    form::Message::Continue(form::Kind::OpenVpn) => Some(Message::AddNetwork),
+                    _ => None,
+                };
+                let nm = self.nm_state.as_ref().map(|state| &state.conn);
+                let task = form::update(&mut self.form_editor, nm, message)
+                    .map(|message| Message::Form(message).into());
+                if let Some(next) = next {
+                    return task.chain(cosmic::task::message(crate::app::Message::from(next)));
+                }
+                return task;
             }
             Message::Plugin(message) => {
                 let changed = matches!(

@@ -24,9 +24,9 @@ const NM_SETTINGS_CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Co
 /// Where VPN plugins describe themselves; `name=` is the type `nmcli connection import` takes.
 const PLUGIN_DIR: &str = "/usr/lib/NetworkManager/VPN";
 
-/// `password-flags` values: kept by an agent (Settings keeps it in the keyring), or asked every
-/// time. `0` (kept by NetworkManager) reads as kept.
-const FLAG_AGENT_OWNED: &str = "1";
+/// `password-flags` values: kept in the profile by NetworkManager, as a Wi-Fi password is, or
+/// asked for every time. `1` (kept by an agent in its keyring) reads as kept.
+const FLAG_KEPT: &str = "0";
 const FLAG_NOT_SAVED: &str = "2";
 const FLAG_NOT_REQUIRED: &str = "4";
 
@@ -378,7 +378,7 @@ async fn save(
         && let Some(mode) = password
     {
         let value = match mode {
-            PasswordMode::Kept => FLAG_AGENT_OWNED,
+            PasswordMode::Kept => FLAG_KEPT,
             PasswordMode::Asked => FLAG_NOT_SAVED,
         };
         let mut written = false;
