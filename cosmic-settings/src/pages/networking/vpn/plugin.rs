@@ -39,6 +39,7 @@ pub enum PasswordMode {
 #[derive(Clone, Debug)]
 pub struct Loaded {
     path: OwnedObjectPath,
+    service_type: String,
     name: String,
     username_key: Option<&'static str>,
     username: String,
@@ -130,7 +131,17 @@ pub fn update(
                 .apply(cosmic::task::future)
             });
         }
-        Message::Replaced(Ok(())) => state.error = None,
+        Message::Replaced(Ok(())) => {
+            // The file may have brought other flags: show the profile as it is now.
+            state.error = None;
+            if let Some(nm) = nm.cloned() {
+                state.busy = true;
+                let uuid = state.uuid.clone();
+                return cosmic::task::future(async move {
+                    Message::Loaded(load(&nm, &uuid).await.map(Box::new))
+                });
+            }
+        }
         Message::Replaced(Err(why)) => {
             tracing::error!(why, "failed to replace the VPN settings from a file");
             state.error = Some(fl!("vpn-plugin-error", "replace"));
@@ -259,6 +270,25 @@ fn is_password_flags(key: &str) -> bool {
     key == "password-flags" || key.ends_with(" password-flags")
 }
 
+/// The flags key a plugin reads when the profile has none yet.
+fn flags_key(service_type: &str) -> &'static str {
+    match service_type.rsplit('.').next().unwrap_or_default() {
+        "vpnc" => "Xauth password-flags",
+        _ => "password-flags",
+    }
+}
+
+/// The plugin asks for a user's password: OpenVPN by its connection type, the others when they
+/// take a user name.
+fn needs_password(service_type: &str, data: &HashMap<String, String>) -> bool {
+    match service_type.rsplit('.').next().unwrap_or_default() {
+        "openvpn" => data
+            .get("connection-type")
+            .is_some_and(|kind| kind.contains("password")),
+        _ => username_key(service_type).is_some(),
+    }
+}
+
 fn data_of(settings: &RawSettings) -> HashMap<String, String> {
     settings
         .get("vpn")
@@ -268,15 +298,18 @@ fn data_of(settings: &RawSettings) -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
-fn password_mode(data: &HashMap<String, String>) -> Option<PasswordMode> {
+/// The choice the dialog shows; `None` hides it. A profile without flags keeps its password by
+/// NetworkManager's default.
+fn password_mode(service_type: &str, data: &HashMap<String, String>) -> Option<PasswordMode> {
     let flags = data
         .iter()
         .find(|(key, _)| is_password_flags(key))
-        .map(|(_, value)| value.as_str())?;
+        .map(|(_, value)| value.as_str());
     match flags {
-        FLAG_NOT_REQUIRED => None,
-        FLAG_NOT_SAVED => Some(PasswordMode::Asked),
-        _ => Some(PasswordMode::Kept),
+        Some(FLAG_NOT_REQUIRED) => None,
+        Some(FLAG_NOT_SAVED) => Some(PasswordMode::Asked),
+        Some(_) => Some(PasswordMode::Kept),
+        None => needs_password(service_type, data).then_some(PasswordMode::Kept),
     }
 }
 
@@ -300,12 +333,13 @@ async fn load(nm: &NetworkManager, uuid: &str) -> Result<Loaded, String> {
 
     Ok(Loaded {
         path: saved.path,
+        service_type: service_type.to_owned(),
         name: saved.id,
         username: username_key
             .and_then(|key| data.get(key).cloned())
             .unwrap_or_default(),
         username_key,
-        password: password_mode(&data),
+        password: password_mode(service_type, &data),
     })
 }
 
@@ -347,10 +381,15 @@ async fn save(
             PasswordMode::Kept => FLAG_AGENT_OWNED,
             PasswordMode::Asked => FLAG_NOT_SAVED,
         };
+        let mut written = false;
         for (key, flags) in data.iter_mut() {
             if is_password_flags(key) {
                 value.clone_into(flags);
+                written = true;
             }
+        }
+        if !written {
+            data.insert(flags_key(&loaded.service_type).to_owned(), value.to_owned());
         }
     }
 
@@ -398,6 +437,21 @@ fn pick_file() -> Task<Option<PathBuf>> {
                 None
             }
         })
+}
+
+/// Keeps the user's part of the old `vpn.data` in the new one: the user name when the file has
+/// none, and the password flags always.
+fn carry_over(
+    new: &mut HashMap<String, String>,
+    old: &HashMap<String, String>,
+    service_type: &str,
+) {
+    for (key, value) in old {
+        let user_name = username_key(service_type) == Some(key.as_str());
+        if (user_name && !new.contains_key(key)) || is_password_flags(key) {
+            new.insert(key.clone(), value.clone());
+        }
+    }
 }
 
 /// The `name=` of every installed plugin, in file order.
@@ -532,6 +586,24 @@ async fn take_vpn_section(nm: &NetworkManager, uuid: &str, from: &str) -> Result
         .get_saved_connection_raw(uuid)
         .await
         .map_err(|why| why.to_string())?;
+
+    // The user name and the password choice belong to the user, not to the file.
+    let service_type = vpn
+        .get("service-type")
+        .and_then(|value| <&str>::try_from(value).ok())
+        .unwrap_or_default()
+        .to_owned();
+    let mut data = vpn
+        .get("data")
+        .and_then(|data| data.try_clone().ok())
+        .and_then(|data| HashMap::<String, String>::try_from(data).ok())
+        .unwrap_or_default();
+    carry_over(&mut data, &data_of(&settings), &service_type);
+    vpn.insert(
+        "data".into(),
+        backend::owned(Value::from(data)).map_err(|why| why.to_string())?,
+    );
+
     settings.insert("vpn".into(), vpn);
 
     let proxy = zbus::Proxy::new(
@@ -574,23 +646,61 @@ mod tests {
         assert_eq!(added_uuid("Error: failed"), None);
     }
 
+    const OPENVPN: &str = "org.freedesktop.NetworkManager.openvpn";
+
+    fn data(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
     #[test]
     fn password_flags() {
-        let data = |key: &str, value: &str| HashMap::from([(key.to_owned(), value.to_owned())]);
+        let mode = |pairs: &[(&str, &str)]| password_mode(OPENVPN, &data(pairs));
+        assert_eq!(mode(&[("password-flags", "0")]), Some(PasswordMode::Kept));
+        assert_eq!(mode(&[("password-flags", "1")]), Some(PasswordMode::Kept));
         assert_eq!(
-            password_mode(&data("password-flags", "0")),
-            Some(PasswordMode::Kept)
-        );
-        assert_eq!(
-            password_mode(&data("password-flags", "1")),
-            Some(PasswordMode::Kept)
-        );
-        assert_eq!(
-            password_mode(&data("Xauth password-flags", "2")),
+            password_mode(
+                "org.freedesktop.NetworkManager.vpnc",
+                &data(&[("Xauth password-flags", "2")])
+            ),
             Some(PasswordMode::Asked)
         );
-        assert_eq!(password_mode(&data("password-flags", "4")), None);
-        assert_eq!(password_mode(&data("cert-pass-flags", "2")), None);
+        assert_eq!(mode(&[("password-flags", "4")]), None);
+        // No flags: a password connection keeps it by default, a certificate one has none.
+        assert_eq!(
+            mode(&[("connection-type", "password")]),
+            Some(PasswordMode::Kept)
+        );
+        assert_eq!(mode(&[("connection-type", "tls")]), None);
+        assert_eq!(
+            mode(&[("connection-type", "tls"), ("cert-pass-flags", "2")]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_replacement_keeps_the_users_part() {
+        let mut new = data(&[("remote", "b:1"), ("password-flags", "1")]);
+        let old = data(&[
+            ("remote", "a:1"),
+            ("username", "tester"),
+            ("password-flags", "2"),
+        ]);
+        carry_over(&mut new, &old, OPENVPN);
+        assert_eq!(
+            new,
+            data(&[
+                ("remote", "b:1"),
+                ("username", "tester"),
+                ("password-flags", "2")
+            ])
+        );
+
+        let mut new = data(&[("username", "from-file")]);
+        carry_over(&mut new, &data(&[("username", "tester")]), OPENVPN);
+        assert_eq!(new, data(&[("username", "from-file")]));
     }
 
     #[test]

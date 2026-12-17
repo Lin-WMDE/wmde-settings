@@ -109,6 +109,8 @@ pub enum Message {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Problem {
+    /// A required field is still empty: the button is off, nothing is said.
+    Missing,
     Name,
     Interface,
     PrivateKey,
@@ -396,7 +398,9 @@ impl Editor {
         );
 
         let problem = check(form).err();
-        let message = problem.map(problem_text).or_else(|| self.error.clone());
+        let message = problem
+            .and_then(problem_text)
+            .or_else(|| self.error.clone());
 
         let mut body = widget::column::with_capacity(2)
             .spacing(spacing.space_s)
@@ -473,8 +477,9 @@ fn ordinal(index: usize) -> u32 {
     u32::try_from(index).map_or(u32::MAX, |index| index.saturating_add(1))
 }
 
-fn problem_text(problem: Problem) -> String {
-    match problem {
+fn problem_text(problem: Problem) -> Option<String> {
+    Some(match problem {
+        Problem::Missing => return None,
         Problem::Name => fl!("wireguard-error", "name"),
         Problem::Interface => fl!("wireguard-error", "interface"),
         Problem::PrivateKey => fl!("wireguard-error", "private-key"),
@@ -492,7 +497,7 @@ fn problem_text(problem: Problem) -> String {
             fl!("wireguard-error", "preshared-key", number = ordinal(index))
         }
         Problem::Keepalive(index) => fl!("wireguard-error", "keepalive", number = ordinal(index)),
-    }
+    })
 }
 
 /// A fresh private key, clamped as `wg genkey` makes it.
@@ -527,10 +532,10 @@ fn check(form: &Form) -> Result<Checked, Problem> {
         return Err(Problem::PrivateKey);
     }
 
-    let addresses = parse_cidrs(&form.addresses).ok_or(Problem::Addresses)?;
-    if addresses.is_empty() {
-        return Err(Problem::Addresses);
+    if form.addresses.trim().is_empty() {
+        return Err(Problem::Missing);
     }
+    let addresses = parse_cidrs(&form.addresses).ok_or(Problem::Addresses)?;
     let dns = parse_ips(&form.dns).ok_or(Problem::Dns)?;
     let mtu = optional_number(&form.mtu, 576, 9000).ok_or(Problem::Mtu)?;
     let listen_port = optional_number(&form.listen_port, 1, 65535).ok_or(Problem::ListenPort)?;
@@ -541,6 +546,9 @@ fn check(form: &Form) -> Result<Checked, Problem> {
 
     let mut peers = Vec::with_capacity(form.peers.len());
     for (index, peer) in form.peers.iter().enumerate() {
+        if peer.public_key.trim().is_empty() {
+            return Err(Problem::Missing);
+        }
         if key_bytes(&peer.public_key).is_none() {
             return Err(Problem::PeerKey(index));
         }
@@ -1060,7 +1068,15 @@ mod tests {
 
         let mut bad = form();
         bad.addresses.clear();
+        assert_eq!(check(&bad).err(), Some(Problem::Missing));
+
+        let mut bad = form();
+        bad.addresses = "10.0.0/24".into();
         assert_eq!(check(&bad).err(), Some(Problem::Addresses));
+
+        let mut fresh = form();
+        fresh.peers[0].public_key.clear();
+        assert_eq!(check(&fresh).err(), Some(Problem::Missing));
 
         let mut bad = form();
         bad.peers.clear();
