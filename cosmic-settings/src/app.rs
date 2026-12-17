@@ -314,8 +314,12 @@ impl cosmic::Application for SettingsApp {
         (app, task)
     }
 
+    // WMDE: the framework asks for the model only to put the nav bar toggle on the strip
+    // under the title bar and to draw the default list, which `nav_bar` replaces. Out of the
+    // condensed mode the list stays open and carries the search field, so there is neither a
+    // toggle nor a strip; the condensed mode keeps both.
     fn nav_model(&self) -> Option<&nav_bar::Model> {
-        Some(&self.nav_model)
+        self.core.is_condensed().then_some(&self.nav_model)
     }
 
     /// WMDE: the navigation list, drawn with the stack's shared sidebar rows
@@ -373,8 +377,27 @@ impl cosmic::Application for SettingsApp {
         let nav: Element<'_, _> = if self.core().is_condensed() {
             list.width(Length::Fill).into()
         } else {
+            // The search field opens the list and stays in place while it scrolls; in the
+            // condensed mode it is on the strip instead (`header_strip`).
+            let search =
+                text_input::search_input(crate::fl!("search-settings"), &self.search_input)
+                    .id(self.search_id.clone())
+                    .on_clear(cosmic::Action::App(Message::SearchClear))
+                    .on_input(|phrase| cosmic::Action::App(Message::SearchChanged(phrase)))
+                    .on_submit(|_| cosmic::Action::App(Message::SearchSubmit))
+                    .width(Length::Fill)
+                    .apply(container)
+                    .padding([
+                        spacing.space_xxs,
+                        spacing.space_xxs,
+                        spacing.space_xxxs,
+                        spacing.space_xxs,
+                    ]);
+
             cosmic::widget::row::with_children(vec![
-                list.width(Length::Fixed(NAV_WIDTH)).into(),
+                column::with_children(vec![search.into(), list.into()])
+                    .width(Length::Fixed(NAV_WIDTH))
+                    .into(),
                 wmde_sidebar::rule(),
             ])
             .into()
@@ -385,10 +408,15 @@ impl cosmic::Application for SettingsApp {
         Some(nav.apply(container).height(Length::Fill).into())
     }
 
-    // WMDE: the title bar holds only the title and the window buttons, so search lives on the
-    // strip under it, after the nav bar toggle.
+    // WMDE: the title bar holds only the title and the window buttons. Search sits on top of
+    // the navigation list (`nav_bar`), and only in the condensed mode, where the list is
+    // hidden behind the toggle, on the strip under the title bar after that toggle.
     fn header_strip(&self) -> Vec<Element<'_, Self::Message>> {
         let mut widgets = Vec::new();
+
+        if !self.core.is_condensed() {
+            return widgets;
+        }
 
         widgets.push(if self.search_active {
             text_input::search_input("", &self.search_input)
@@ -539,6 +567,9 @@ impl cosmic::Application for SettingsApp {
             Message::SetWindowTitle => return self.set_title(),
 
             Message::SearchChanged(phrase) => {
+                // WMDE: the field on top of the navigation list is always there, so typing in
+                // it is what turns the search on; nothing else does before the first letter.
+                self.search_active = true;
                 return self.search_changed(phrase);
             }
 
