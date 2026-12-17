@@ -8676,6 +8676,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wmde-bridge-acl"
+version = "0.1.0"
+
+[[package]]
 name = "wmde-hardware"
 version = "0.1.0"
 dependencies = [
@@ -8775,6 +8779,7 @@ dependencies = [
  "uuid",
  "which",
  "wmde-bg-config",
+ "wmde-bridge-acl",
  "wmde-hardware",
  "wmde-optional-components",
  "xdgen",

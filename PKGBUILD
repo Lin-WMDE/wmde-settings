@@ -2,7 +2,8 @@
 # Contributor: System76 <info@system76.com> (original cosmic-settings)
 #
 # Builds our fork Lin-WMDE/wmde-settings (branch wmde). WMDE settings app:
-# installs /usr/bin/wmde-settings, /usr/lib/wmde/wmde-pkg-helper, the fun.wmde.Settings desktop/metainfo/polkit
+# installs /usr/bin/wmde-settings, /usr/lib/wmde/wmde-pkg-helper, /usr/lib/wmde/wmde-net-helper,
+# the fun.wmde.Settings desktop/metainfo/polkit
 # surfaces, per-page .desktop entries, appid icons, wmde-illustration-* status
 # icons, and the fun.wmde.* default-schema tree under /usr/share/wmde/. It ships
 # alongside cosmic-settings with no shared paths, so nothing here relates to cosmic-*.
@@ -36,6 +37,9 @@ conflicts=('wmde-sysinfo')
 # pacman-contrib and needs fakeroot (an optional dependency there, required here); pkexec
 # from polkit starts /usr/lib/wmde/wmde-pkg-helper, which runs pacman in a transient unit
 # (systemd-run) under systemd-inhibit. "Update" opens wmde-term with sudo pacman -Syu.
+# Bridges (Network > Bridges and VLAN): pkexec starts /usr/lib/wmde/wmde-net-helper, which
+# adds or removes one "allow NAME" line in QEMU's /etc/qemu/bridge.conf; qemu itself stays
+# optional, the toggle shows only where qemu-bridge-helper is installed.
 depends=('glibc' 'gcc-libs' 'wayland' 'libxkbcommon' 'libinput' 'udev'
          'pipewire' 'libpulse' 'fontconfig' 'expat' 'dav1d' 'hwdata'
          'hicolor-icon-theme' 'pacman-contrib' 'fakeroot' 'polkit' 'systemd' 'sudo')

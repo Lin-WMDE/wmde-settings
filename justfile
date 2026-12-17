@@ -20,6 +20,10 @@ polkit-rules-dst := usrdir / 'share' / 'polkit-1' / 'rules.d' / 'wmde-settings.r
 helper := 'wmde-pkg-helper'
 helper-dst := usrdir / 'lib' / 'wmde' / helper
 policy-packages-dst := polkit-actions-dst / appid + '.Packages.policy'
+# WMDE: the root helper for QEMU's bridge ACL, run by pkexec like the pacman helper.
+net-helper := 'wmde-net-helper'
+net-helper-dst := usrdir / 'lib' / 'wmde' / net-helper
+policy-network-dst := polkit-actions-dst / appid + '.Network.policy'
 
 import 'cargo.just'
 
@@ -33,8 +37,10 @@ install:
     install -Dm0644 {{'resources' / 'polkit-1' / 'rules.d' / 'wmde-settings.rules'}} {{polkit-rules-dst}}
     install -Dm0644 {{'resources' / 'polkit-1' / 'actions' / appid + '.Users.policy'}} {{policy-users-dst}}
     install -Dm0644 {{'resources' / 'polkit-1' / 'actions' / appid + '.Packages.policy'}} {{policy-packages-dst}}
+    install -Dm0644 {{'resources' / 'polkit-1' / 'actions' / appid + '.Network.policy'}} {{policy-network-dst}}
     install -Dm0755 {{cargo-target-dir / 'release' / name}} {{bin-dst}}
     install -Dm0755 {{cargo-target-dir / 'release' / helper}} {{helper-dst}}
+    install -Dm0755 {{cargo-target-dir / 'release' / net-helper}} {{net-helper-dst}}
     cd target/xdgen && find * -type f -exec install -Dm0644 '{}' '{{appdir}}/{}' \;
     cd resources/default_schema && find * -type f -exec install -Dm0644 '{}' '{{default-schema-target}}/{}' \;
     cd resources/icons && find * -type f -exec install -Dm0644 '{}' '{{iconsdir}}/{}' \;
@@ -43,13 +49,15 @@ install:
 uninstall:
     rm {{bin-dst}} {{metainfo-dst}} {{polkit-rules-dst}} {{policy-users-dst}}
     rm {{helper-dst}} {{policy-packages-dst}}
+    rm {{net-helper-dst}} {{policy-network-dst}}
     cd target/xdgen && find * -type f -exec rm '{{appdir}}/{}' \;
     cd resources/default_schema && find * -type f -exec rm '{{default-schema-target}}/{}' \;
     cd resources/icons && find * -type f -exec rm '{{iconsdir}}/{}' \;
 
-# WMDE: the helper is its own crate outside default-members, so build-release skips it.
+# WMDE: the helpers are crates of their own outside default-members, so build-release skips them.
 build-helper *args:
     cargo build --release -p wmde-optional-components --bin {{helper}} {{args}}
+    cargo build --release -p wmde-bridge-acl --bin {{net-helper}} {{args}}
 
 heaptrack *args:
     #!/usr/bin/env bash

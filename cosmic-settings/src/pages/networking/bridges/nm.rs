@@ -38,6 +38,10 @@ pub struct Snapshot {
     pub vlans: Vec<Vlan>,
     /// Interface names in use by devices or saved profiles.
     pub taken: HashSet<String>,
+    /// QEMU's bridge helper is installed, so the ACL of each bridge matters.
+    pub qemu: bool,
+    /// The ACL file could not be read or holds a line QEMU refuses; every `acl` is then off.
+    pub acl_unreadable: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +59,8 @@ pub struct Bridge {
     pub interface: String,
     pub ports: Vec<String>,
     pub active: bool,
+    /// What QEMU's ACL says about the bridge.
+    pub acl: wmde_bridge_acl::Access,
 }
 
 #[derive(Clone, Debug)]
@@ -99,6 +105,7 @@ pub async fn snapshot(nm: &NetworkManager) -> Result<Snapshot, Error> {
                 interface: interface_of(connection),
                 ports: Vec::new(),
                 active,
+                acl: wmde_bridge_acl::Access::default(),
             }),
             "vlan" => snapshot.vlans.push(Vlan {
                 uuid,
@@ -155,6 +162,26 @@ pub async fn snapshot(nm: &NetworkManager) -> Result<Snapshot, Error> {
             mac: device.identity.current_mac,
             bridge,
         });
+    }
+
+    snapshot.qemu = wmde_bridge_acl::qemu_installed();
+    if snapshot.qemu {
+        let names: Vec<&str> = snapshot
+            .bridges
+            .iter()
+            .map(|bridge| bridge.interface.as_str())
+            .collect();
+        match wmde_bridge_acl::access(&names) {
+            Ok(access) => {
+                for (bridge, access) in snapshot.bridges.iter_mut().zip(access) {
+                    bridge.acl = access;
+                }
+            }
+            Err(why) => {
+                tracing::warn!(%why, "failed to read QEMU's bridge ACL");
+                snapshot.acl_unreadable = true;
+            }
+        }
     }
 
     snapshot.cards.sort_by(|a, b| a.interface.cmp(&b.interface));

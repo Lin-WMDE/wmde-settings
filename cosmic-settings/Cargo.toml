@@ -97,6 +97,8 @@ cosmic-bluez-zbus = { git = "https://github.com/pop-os/dbus-settings-bindings", 
 url = "2.5.9"
 # WMDE: uuids of the connection profiles the network pages create.
 uuid = { version = "1.29", features = ["v4"], optional = true }
+# WMDE: QEMU's bridge ACL, read for the bridges page; its root helper is built on its own.
+wmde-bridge-acl = { path = "../pages/bridge-acl", optional = true }
 xkb-data = "0.2.2"
 xkeysym = { version = "0.2.1", optional = true }
 zbus = { version = "6.5", default-features = false, features = [
@@ -193,6 +195,7 @@ page-networking = [
     "dep:nmrs",
     "dep:secret-service",
     "dep:uuid",
+    "dep:wmde-bridge-acl",
     "dep:zbus",
 ]
 page-power = ["dep:upower-zbus", "dep:zbus"]

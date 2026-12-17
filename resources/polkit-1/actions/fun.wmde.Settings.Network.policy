@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+
+<!--
+  WMDE: the root helper for QEMU's bridge ACL. It adds or removes one "allow NAME" line in
+  /etc/qemu/bridge.conf and nothing else. pkexec picks this action by the helper's path.
+  auth_admin_keep: one password covers every bridge for the next few minutes.
+-->
+<policyconfig>
+  <vendor>WMDE</vendor>
+  <vendor_url>https://wmde.fun</vendor_url>
+
+  <action id="fun.wmde.Settings.Network">
+    <description>Let virtual machines use a network bridge</description>
+    <description xml:lang="uk">Дозвіл віртуальним машинам на мережевий міст</description>
+    <message>Authentication is required to let virtual machines use a network bridge</message>
+    <message xml:lang="uk">Щоб дозволити віртуальним машинам мережевий міст, потрібна автентифікація</message>
+    <icon_name>network-wired</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/wmde/wmde-net-helper</annotate>
+  </action>
+
+</policyconfig>

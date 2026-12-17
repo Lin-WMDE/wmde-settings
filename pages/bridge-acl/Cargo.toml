@@ -1,0 +1,15 @@
+[package]
+name = "wmde-bridge-acl"
+version = "0.1.0"
+edition = "2024"
+rust-version.workspace = true
+license = "GPL-3.0-only"
+description = "QEMU's bridge ACL for WMDE Settings: reading /etc/qemu/bridge.conf and the root helper that edits it"
+publish = false
+
+# The helper runs as root through pkexec, so this crate takes nothing beyond std.
+[dependencies]
+
+[[bin]]
+name = "wmde-net-helper"
+path = "src/bin/wmde-net-helper.rs"

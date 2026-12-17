@@ -1328,16 +1328,22 @@ bridges = Bridges
     .no-port = No port
     .dismantle = Dismantle bridge
     .wifi-note = A bridge is built from a wired card only: Wi-Fi does not pass other MAC addresses, so virtual machines would not reach the network through it.
+    .allow-vms = { $name }: let virtual machines use it
+    .acl-all = Allowed by "allow all" in /etc/qemu/bridge.conf.
+    .acl-denied = Refused by a "deny" rule in /etc/qemu/bridge.conf.
+    .acl-unreadable = Could not read /etc/qemu/bridge.conf.
 bridge-dialog = New bridge
     .name = Name
     .port = Wired card
     .copy-ip = Take over the card's IP settings
+    .allow-vms = Let virtual machines use it
     .no-port-note = A bridge without a port connects virtual machines only to each other and to this computer.
     .create = Create
 dismantle-dialog = Dismantle bridge { $name }?
     .cards = Card { $cards } will return to its former connection.
     .no-cards = The bridge will be removed.
     .vlans = These VLANs will be removed with the bridge: { $vlans }.
+    .acl = Virtual machines will lose it: its line goes from /etc/qemu/bridge.conf.
     .confirm = Dismantle
 vlans = VLAN
     .none = No VLANs.
@@ -1356,6 +1362,8 @@ bridges-error =
     .number = VLAN number: 1 to 4094.
     .create = Could not create it.
     .action = Could not do it.
+    .acl = Could not change /etc/qemu/bridge.conf.
+    .acl-not-authorized = Not allowed to change /etc/qemu/bridge.conf.
 
 ## WMDE: adding a hidden Wi-Fi network
 

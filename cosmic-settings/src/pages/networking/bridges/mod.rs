@@ -2,6 +2,7 @@
 
 //! WMDE: bridges and VLANs, made and taken apart without nm-connection-editor.
 
+mod acl;
 mod nm;
 
 use std::sync::Arc;
@@ -32,6 +33,13 @@ pub enum Message {
     Name(String),
     Port(usize),
     CopyIp(bool),
+    /// The new-bridge dialog's "let virtual machines use it".
+    AllowVms(bool),
+    /// Let virtual machines use the named bridge, or stop letting them.
+    Acl(String, bool),
+    AclDone(Result<(), acl::Failure>),
+    /// Read the state again: the ACL file raises no NetworkManager event.
+    Reload,
     Parent(usize),
     Number(String),
     Create,
@@ -81,6 +89,8 @@ struct BridgeForm {
     choices: Vec<String>,
     port: usize,
     copy_ip: bool,
+    /// Add the bridge to QEMU's ACL once it is made.
+    allow_vms: bool,
 }
 
 #[derive(Debug)]
@@ -95,7 +105,8 @@ struct VlanForm {
 
 #[derive(Clone, Debug)]
 enum Action {
-    Dismantle(Arc<str>),
+    /// The bridge, and its `allow` line to remove when it has one.
+    Dismantle(Arc<str>, Option<String>),
     RemoveVlan(Arc<str>),
 }
 
@@ -112,6 +123,8 @@ pub struct Page {
     ip_editor: Option<ip_settings::Editor>,
     /// The row whose menu is open.
     menu: Option<Arc<str>>,
+    /// The `allow` line to remove once the bridge being dismantled is gone.
+    pending_revoke: Option<String>,
 }
 
 impl page::AutoBind<crate::pages::Message> for Page {}
@@ -234,6 +247,7 @@ impl page::Page<crate::pages::Message> for Page {
         self.menu = None;
         self.error = None;
         self.busy = false;
+        self.pending_revoke = None;
 
         Task::none()
     }
@@ -278,6 +292,7 @@ impl Page {
                     choices,
                     port: 0,
                     copy_ip: true,
+                    allow_vms: true,
                 }));
             }
 
@@ -333,6 +348,27 @@ impl Page {
                 }
             }
 
+            Message::AllowVms(allow) => {
+                if let Some(Dialog::Bridge(form)) = self.dialog.as_mut() {
+                    form.allow_vms = allow;
+                }
+            }
+
+            Message::Acl(bridge, allow) => return self.set_acl(bridge, allow),
+
+            Message::AclDone(result) => {
+                match result {
+                    Ok(()) | Err(acl::Failure::Cancelled) => (),
+                    Err(acl::Failure::NotAuthorized) => {
+                        self.error = Some(fl!("bridges-error", "acl-not-authorized"));
+                    }
+                    Err(acl::Failure::Failed) => self.error = Some(fl!("bridges-error", "acl")),
+                }
+                return self.reload();
+            }
+
+            Message::Reload => return self.reload(),
+
             Message::Parent(parent) => {
                 if let Some(Dialog::Vlan(form)) = self.dialog.as_mut() {
                     form.parent = parent;
@@ -350,8 +386,15 @@ impl Page {
             Message::Create => return self.create(),
 
             Message::Created(Ok(open)) => {
+                let qemu = self.snapshot.as_ref().is_some_and(|snapshot| snapshot.qemu);
+                let allow = match self.dialog.take() {
+                    Some(Dialog::Bridge(form)) if form.allow_vms && qemu => Some(form.name),
+                    _ => None,
+                };
                 self.busy = false;
-                self.dialog = None;
+                if let Some(bridge) = allow {
+                    return self.set_acl(bridge, true);
+                }
                 if let Some(uuid) = open {
                     return self.update(Message::IpSettings(uuid));
                 }
@@ -399,10 +442,15 @@ impl Page {
                     body.push('\n');
                     body.push_str(&fl!("dismantle-dialog", "vlans", vlans = vlans.join(", ")));
                 }
+                let revoke = bridge.acl.own_line.then(|| bridge.interface.clone());
+                if revoke.is_some() {
+                    body.push('\n');
+                    body.push_str(&fl!("dismantle-dialog", "acl"));
+                }
 
                 self.error = None;
                 self.dialog = Some(Dialog::Confirm {
-                    action: Action::Dismantle(uuid),
+                    action: Action::Dismantle(uuid, revoke),
                     title: fl!("dismantle-dialog", name = bridge.interface.as_str()),
                     body,
                     button: fl!("dismantle-dialog", "confirm"),
@@ -435,7 +483,8 @@ impl Page {
 
                 self.busy = true;
                 return match action.clone() {
-                    Action::Dismantle(uuid) => {
+                    Action::Dismantle(uuid, revoke) => {
+                        self.pending_revoke = revoke;
                         self.run(move |nm| async move { nm::dismantle_bridge(&nm, &uuid).await })
                     }
                     Action::RemoveVlan(uuid) => {
@@ -448,10 +497,14 @@ impl Page {
                 self.busy = false;
                 self.dialog = None;
                 self.error = None;
+                if let Some(bridge) = self.pending_revoke.take() {
+                    return self.set_acl(bridge, false);
+                }
             }
 
             Message::Done(Err(why)) => {
                 tracing::error!(why, "bridges and VLAN action failed");
+                self.pending_revoke = None;
                 self.busy = false;
                 self.error = Some(fl!("bridges-error", "action"));
             }
@@ -546,6 +599,19 @@ impl Page {
         })
     }
 
+    /// Asks pkexec to add or remove the bridge's `allow` line.
+    fn set_acl(&mut self, bridge: String, allow: bool) -> Task<crate::app::Message> {
+        self.error = None;
+        cosmic::task::future(async move { Message::AclDone(acl::set(&bridge, allow).await) })
+    }
+
+    fn reload(&self) -> Task<crate::app::Message> {
+        let Some(nm) = self.nm.clone() else {
+            return Task::none();
+        };
+        cosmic::task::future(load(nm))
+    }
+
     fn connect(&mut self, nm: nmrs::NetworkManager) -> Task<crate::app::Message> {
         if self.nm_task.is_some() {
             return Task::none();
@@ -554,13 +620,6 @@ impl Page {
         self.nm = Some(nm.clone());
 
         let (canceller, task) = crate::utils::forward_event_loop(move |mut sender| async move {
-            let load = |nm: nmrs::NetworkManager| async move {
-                match nm::snapshot(&nm).await {
-                    Ok(snapshot) => Message::Loaded(Arc::new(snapshot)),
-                    Err(why) => Message::Error(why.to_string()),
-                }
-            };
-
             _ = sender
                 .send(crate::pages::Message::Bridges(load(nm.clone()).await))
                 .await;
@@ -626,6 +685,13 @@ impl Page {
             list = list.add(
                 settings::item::builder(fl!("bridge-dialog", "copy-ip"))
                     .toggler(form.copy_ip, Message::CopyIp),
+            );
+        }
+
+        if self.snapshot.as_ref().is_some_and(|snapshot| snapshot.qemu) {
+            list = list.add(
+                settings::item::builder(fl!("bridge-dialog", "allow-vms"))
+                    .toggler(form.allow_vms, Message::AllowVms),
             );
         }
 
@@ -833,6 +899,7 @@ fn bridges_section() -> Section<crate::pages::Message> {
         none = fl!("bridges", "none");
         note = fl!("bridges", "wifi-note");
         no_port = fl!("bridges", "no-port");
+        acl_unreadable = fl!("bridges", "acl-unreadable");
         ip_settings = fl!("ip-settings");
         dismantle = fl!("bridges", "dismantle");
         connect = fl!("connect");
@@ -885,6 +952,10 @@ fn bridges_section() -> Section<crate::pages::Message> {
                         .description(ports)
                         .control(page.row_controls(&texts, &bridge.uuid, bridge.active, menu)),
                 );
+
+                if snapshot.qemu {
+                    list = list.add(acl_row(snapshot, bridge, &descriptions[acl_unreadable]));
+                }
             }
 
             // An open dialog shows the failure itself.
@@ -968,6 +1039,49 @@ fn vlans_section() -> Section<crate::pages::Message> {
 
             Element::from(list).map(crate::pages::Message::Bridges)
         })
+}
+
+/// The row under a bridge that lets virtual machines use it. The switch is live only while the
+/// bridge's own `allow` line decides; an `allow all` or a `deny` rule elsewhere is named instead.
+fn acl_row<'a>(
+    snapshot: &nm::Snapshot,
+    bridge: &nm::Bridge,
+    unreadable: &'a str,
+) -> widget::list::ListButton<'a, Message> {
+    let access = bridge.acl;
+    let note = if snapshot.acl_unreadable {
+        Some(unreadable.to_owned())
+    } else if access.allowed && !access.own_line {
+        Some(fl!("bridges", "acl-all"))
+    } else if access.own_line && !access.allowed {
+        Some(fl!("bridges", "acl-denied"))
+    } else {
+        None
+    };
+
+    let live = !snapshot.acl_unreadable && access.allowed == access.own_line;
+    let name = bridge.interface.clone();
+    let mut item = settings::item::builder(fl!(
+        "bridges",
+        "allow-vms",
+        name = bridge.interface.as_str()
+    ));
+    if let Some(note) = note {
+        item = item.description(note);
+    }
+
+    item.toggler_maybe(
+        access.allowed,
+        live.then_some(move |allow| Message::Acl(name.clone(), allow)),
+    )
+}
+
+/// The `Loaded` message with the state as NetworkManager and the ACL file have it now.
+async fn load(nm: nmrs::NetworkManager) -> Message {
+    match nm::snapshot(&nm).await {
+        Ok(snapshot) => Message::Loaded(Arc::new(snapshot)),
+        Err(why) => Message::Error(why.to_string()),
+    }
 }
 
 fn menu_button(message: Message, text: &str) -> Element<'_, Message> {

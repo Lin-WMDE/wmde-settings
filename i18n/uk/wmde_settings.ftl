@@ -1169,16 +1169,22 @@ bridges = Мости
     .no-port = Без порту
     .dismantle = Розібрати міст
     .wifi-note = Міст будується лише з дротової картки: Wi-Fi не пропускає чужі MAC-адреси, тож віртуальні машини через нього в мережу не вийдуть.
+    .allow-vms = { $name }: дозволити віртуальним машинам
+    .acl-all = Дозволено рядком allow all у /etc/qemu/bridge.conf.
+    .acl-denied = Заборонено правилом deny у /etc/qemu/bridge.conf.
+    .acl-unreadable = Не вдалося прочитати /etc/qemu/bridge.conf.
 bridge-dialog = Новий міст
     .name = Назва
     .port = Дротова картка
     .copy-ip = Перенести параметри IP з картки
+    .allow-vms = Дозволити віртуальним машинам
     .no-port-note = Міст без порту зʼєднує віртуальні машини лише між собою та з цим компʼютером.
     .create = Створити
 dismantle-dialog = Розібрати міст { $name }?
     .cards = Картка { $cards } повернеться до свого попереднього зʼєднання.
     .no-cards = Міст буде вилучено.
     .vlans = Разом із мостом буде вилучено VLAN: { $vlans }.
+    .acl = Дозвіл для віртуальних машин буде знято з /etc/qemu/bridge.conf.
     .confirm = Розібрати
 vlans = VLAN
     .none = VLAN немає.
@@ -1197,6 +1203,8 @@ bridges-error =
     .number = Номер VLAN: від 1 до 4094.
     .create = Не вдалося створити.
     .action = Не вдалося виконати дію.
+    .acl = Не вдалося змінити /etc/qemu/bridge.conf.
+    .acl-not-authorized = Недостатньо прав, щоб змінити /etc/qemu/bridge.conf.
 
 ## WMDE: додавання прихованої мережі Wi-Fi
 
