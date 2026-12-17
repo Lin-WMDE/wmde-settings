@@ -407,6 +407,13 @@ impl page::Page<crate::pages::Message> for Page {
         )
     }
 
+    // WMDE: Escape and closing the dialog window cancel the dialog, as its cancel button does.
+    fn dialog_cancel(&self) -> Option<crate::pages::Message> {
+        self.save_as
+            .as_ref()
+            .map(|_| crate::pages::Message::AppearanceTheme(Message::SaveAsCancel))
+    }
+
     fn dialog(&self) -> Option<Element<'_, crate::pages::Message>> {
         self.save_as.as_ref().map(|name| {
             theme_bundles::save_as_dialog(name).map(crate::pages::Message::AppearanceTheme)

@@ -59,6 +59,13 @@ pub trait Page<Message: Clone + 'static>: Downcast {
         None
     }
 
+    /// WMDE: the message the open dialog's cancel button sends. Escape, and the close button
+    /// or Alt+F4 of the dialog window, send it.
+    #[inline]
+    fn dialog_cancel(&self) -> Option<Message> {
+        None
+    }
+
     /// Response from a file chooser dialog request.
     #[inline]
     fn file_chooser(&mut self, _selected: Vec<url::Url>) -> Task<Message> {

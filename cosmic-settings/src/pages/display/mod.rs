@@ -494,6 +494,12 @@ impl page::Page<crate::pages::Message> for Page {
     //     })
     // }
 
+    // WMDE: Escape and closing the dialog window cancel the dialog, as its cancel button does.
+    fn dialog_cancel(&self) -> Option<pages::Message> {
+        self.dialog
+            .map(|_| pages::Message::Displays(Message::DialogCancel))
+    }
+
     /// Opens a dialog to confirm the display settings.
     ///
     /// This dialog has a 10 (arbitrary) second counter which will

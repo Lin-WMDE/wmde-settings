@@ -201,6 +201,13 @@ impl Model {
         })
     }
 
+    /// WMDE: the message of the replace dialog's cancel button, while that dialog is open.
+    pub(super) fn dialog_cancel(&self) -> Option<ShortcutMessage> {
+        self.replace_dialog
+            .is_some()
+            .then_some(ShortcutMessage::CancelReplace)
+    }
+
     pub(super) fn dialog(&self) -> Option<Element<'_, ShortcutMessage>> {
         if let Some(&(id, _, _, ref action)) = self.replace_dialog.as_ref()
             && let Some(short_id) = self.shortcut_context

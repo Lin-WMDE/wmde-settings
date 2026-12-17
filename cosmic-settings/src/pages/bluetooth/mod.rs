@@ -240,6 +240,15 @@ impl page::Page<crate::pages::Message> for Page {
         task
     }
 
+    // WMDE: Escape and closing the dialog window cancel the dialog, as its cancel button does.
+    fn dialog_cancel(&self) -> Option<crate::pages::Message> {
+        let message = match self.dialog.as_ref()? {
+            Dialog::RenameDevice { .. } => Message::RenameDeviceCancel,
+            _ => Message::PinCancel,
+        };
+        Some(crate::pages::Message::Bluetooth(message))
+    }
+
     fn dialog(&self) -> Option<Element<'_, crate::pages::Message>> {
         match self.dialog.as_ref()? {
             Dialog::RequestConfirmation {

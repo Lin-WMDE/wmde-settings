@@ -622,6 +622,18 @@ impl page::Page<crate::pages::Message> for Page {
         Some(vec![sections.insert(shortcuts())])
     }
 
+    // WMDE: Escape and closing the dialog window cancel the dialog, as its cancel button does.
+    fn dialog_cancel(&self) -> Option<crate::pages::Message> {
+        if !self.replace_dialog.is_empty() {
+            return Some(crate::pages::Message::CustomShortcuts(
+                Message::ReplaceCancel,
+            ));
+        }
+        self.model
+            .dialog_cancel()
+            .map(|m| crate::pages::Message::CustomShortcuts(Message::Shortcut(m)))
+    }
+
     fn dialog(&self) -> Option<Element<'_, crate::pages::Message>> {
         // Check if a new shortcut is being added that requires a replace dialog.
         if let Some((binding, _action, action_str)) = self.replace_dialog.last() {

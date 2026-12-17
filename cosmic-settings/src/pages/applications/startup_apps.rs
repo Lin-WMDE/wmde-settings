@@ -169,6 +169,14 @@ impl page::Page<crate::pages::Message> for Page {
         task
     }
 
+    // WMDE: Escape and closing the dialog window cancel the dialog, as its cancel button does.
+    fn dialog_cancel(&self) -> Option<crate::pages::Message> {
+        (self.app_to_remove.is_some()
+            && self.cached_startup_apps.is_some()
+            && self.target_directory_type.is_some())
+        .then(|| Message::CancelRemoveStartupApplication.into())
+    }
+
     fn dialog(&self) -> Option<crate::pages::Element<'_>> {
         if let Some(app_to_remove) = &self.app_to_remove
             && let Some(cached_startup_apps) = &self.cached_startup_apps

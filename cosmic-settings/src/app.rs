@@ -456,6 +456,14 @@ impl cosmic::Application for SettingsApp {
     }
 
     fn on_escape(&mut self) -> Task<Self::Message> {
+        // WMDE: Escape, and the close button or Alt+F4 of a dialog window, cancel the page's
+        // dialog as its cancel button does.
+        if self.pages.dialog(self.active_page).is_some()
+            && let Some(message) = self.pages.dialog_cancel(self.active_page)
+        {
+            return cosmic::task::message(Message::PageMessage(message));
+        }
+
         if self.search_active {
             self.search_active = false;
             self.search_clear();

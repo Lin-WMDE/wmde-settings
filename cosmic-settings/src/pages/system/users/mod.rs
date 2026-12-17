@@ -201,6 +201,13 @@ impl page::Page<crate::pages::Message> for Page {
             .description(fl!("xdg-entry-users-comment"))
     }
 
+    // WMDE: Escape and closing the dialog window cancel the dialog, as its cancel button does.
+    fn dialog_cancel(&self) -> Option<pages::Message> {
+        self.dialog
+            .as_ref()
+            .map(|_| pages::Message::User(Message::Dialog(None)))
+    }
+
     fn dialog(&self) -> Option<Element<'_, pages::Message>> {
         let dialog = self.dialog.as_ref()?;
 

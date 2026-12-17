@@ -57,6 +57,13 @@ impl page::Page<crate::pages::Message> for Page {
             .context_drawer(crate::pages::Message::NavShortcuts)
     }
 
+    // WMDE: Escape and closing the dialog window cancel the dialog, as its cancel button does.
+    fn dialog_cancel(&self) -> Option<crate::pages::Message> {
+        self.model
+            .dialog_cancel()
+            .map(crate::pages::Message::NavShortcuts)
+    }
+
     fn dialog(&self) -> Option<Element<'_, crate::pages::Message>> {
         self.model
             .dialog()

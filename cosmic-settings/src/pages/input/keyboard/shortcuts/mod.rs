@@ -148,6 +148,16 @@ impl page::Page<crate::pages::Message> for Page {
         }
     }
 
+    // WMDE: Escape and closing the dialog window cancel the dialog, as its cancel button does.
+    fn dialog_cancel(&self) -> Option<crate::pages::Message> {
+        if self.search_model.shortcut_models.is_empty() {
+            return None;
+        }
+        self.search_model
+            .dialog_cancel()
+            .map(|msg| crate::pages::Message::KeyboardShortcuts(Message::SearchShortcut(msg)))
+    }
+
     fn dialog(&self) -> Option<Element<'_, crate::pages::Message>> {
         if self.search_model.shortcut_models.is_empty() {
             None

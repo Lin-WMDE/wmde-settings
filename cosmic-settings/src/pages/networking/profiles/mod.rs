@@ -150,6 +150,13 @@ impl page::Page<crate::pages::Message> for Page {
             .apply(Some)
     }
 
+    // WMDE: Escape and closing the dialog window cancel the dialog, as its cancel button does.
+    fn dialog_cancel(&self) -> Option<crate::pages::Message> {
+        self.dialog
+            .as_ref()
+            .map(|_| crate::pages::Message::NetworkProfiles(Message::CancelDialog))
+    }
+
     fn dialog(&self) -> Option<Element<'_, crate::pages::Message>> {
         let view = match self.dialog.as_ref()? {
             Dialog::Profile(form) => self.profile_dialog(form),

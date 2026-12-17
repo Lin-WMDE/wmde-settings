@@ -160,6 +160,14 @@ impl<Message: Clone + 'static> Binder<Message> {
         page.dialog()
     }
 
+    /// WMDE: the message that cancels the open dialog of the given page.
+    #[must_use]
+    #[inline]
+    pub fn dialog_cancel(&self, id: crate::Entity) -> Option<Message> {
+        let page = self.page.get(id)?;
+        page.dialog_cancel()
+    }
+
     /// Obtain a reference to a page by its type ID.
     #[must_use]
     #[inline]

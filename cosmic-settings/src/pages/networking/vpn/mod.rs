@@ -240,6 +240,20 @@ impl page::Page<crate::pages::Message> for Page {
         Some(vec![sections.insert(devices_view())])
     }
 
+    // WMDE: Escape and closing the dialog window cancel the dialog, as its cancel button does.
+    fn dialog_cancel(&self) -> Option<crate::pages::Message> {
+        let message = if self.wg_editor.is_some() {
+            Message::WireGuard(wireguard::Message::Cancel)
+        } else if self.form_editor.is_some() {
+            Message::Form(form::Message::Cancel)
+        } else if self.plugin_editor.is_some() {
+            Message::Plugin(plugin::Message::Cancel)
+        } else {
+            self.dialog.as_ref().map(|_| Message::CancelDialog)?
+        };
+        Some(crate::pages::Message::Vpn(message))
+    }
+
     fn dialog(&'_ self) -> Option<Element<'_, crate::pages::Message>> {
         if let Some(editor) = self.wg_editor.as_ref() {
             return Some(

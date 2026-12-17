@@ -175,6 +175,18 @@ impl page::Page<crate::pages::Message> for Page {
         Some(vec![sections.insert(devices_view())])
     }
 
+    // WMDE: Escape and closing the dialog window cancel the dialog, as its cancel button does.
+    fn dialog_cancel(&self) -> Option<crate::pages::Message> {
+        let message = if self.ip_editor.is_some() {
+            Message::IpSettings(super::ip_settings::Message::Cancel)
+        } else if self.hidden_editor.is_some() {
+            Message::HiddenNetwork(super::hidden_wifi::Message::Cancel)
+        } else {
+            self.dialog.as_ref().map(|_| Message::CancelDialog)?
+        };
+        Some(crate::pages::Message::WiFi(message))
+    }
+
     fn dialog(&'_ self) -> Option<Element<'_, crate::pages::Message>> {
         if let Some(editor) = self.ip_editor.as_ref() {
             return Some(

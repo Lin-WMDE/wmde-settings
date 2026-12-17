@@ -878,6 +878,16 @@ impl page::Page<crate::pages::Message> for Page {
         self.entity = entity;
     }
 
+    // WMDE: Escape and closing the dialog window cancel the dialog, as its cancel button does.
+    fn dialog_cancel(&self) -> Option<crate::pages::Message> {
+        let message = if self.rename.is_some() {
+            Message::RenameCancel
+        } else {
+            self.import.as_ref().map(|_| Message::ImportCancel)?
+        };
+        Some(crate::pages::Message::Appearance(message))
+    }
+
     fn dialog(&self) -> Option<Element<'_, crate::pages::Message>> {
         if let Some(rename) = self.rename.as_ref() {
             return Some(
