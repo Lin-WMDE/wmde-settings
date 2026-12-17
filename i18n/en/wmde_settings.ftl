@@ -1356,3 +1356,21 @@ bridges-error =
     .number = VLAN number: 1 to 4094.
     .create = Could not create it.
     .action = Could not do it.
+
+## WMDE: adding a hidden Wi-Fi network
+
+hidden-wifi = Add a Wi-Fi network
+    .body = For a network that does not show its name.
+    .name = Network name (SSID)
+    .security = Security
+    .open = Open
+    .wpa2 = WPA2 Personal
+    .wpa3 = WPA3 Personal
+    .password = Password
+    .open-note = An open network does not encrypt the data it carries.
+hidden-wifi-error =
+    .name = The network name is too long: 32 bytes at most, a Cyrillic letter takes 2.
+    .password = Password: 8 to 63 characters, or 64 hex digits.
+    .password-wpa3 = Password: at least 8 characters.
+    .exists = A network with this name is already saved.
+    .add = Could not save the network.

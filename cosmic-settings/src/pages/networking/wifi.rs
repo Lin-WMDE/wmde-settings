@@ -28,7 +28,7 @@ pub static SECURE_INPUT_WIFI: LazyLock<widget::Id> = LazyLock::new(widget::Id::u
 
 #[derive(Clone, Debug)]
 pub enum Message {
-    /// Add a network connection with nm-connection-editor
+    /// WMDE: open the dialog that adds a hidden network.
     AddNetwork,
     /// Cancels a dialog.
     CancelDialog,
@@ -50,6 +50,8 @@ pub enum Message {
     ForgetRequest(network_manager::SSID),
     /// Forget a known access point.
     Forget(network_manager::SSID),
+    /// WMDE: a message of the hidden network dialog.
+    HiddenNetwork(super::hidden_wifi::Message),
     /// WMDE: a message of the IP settings dialog.
     IpSettings(super::ip_settings::Message),
     /// An update from the network manager daemon
@@ -128,6 +130,8 @@ pub struct Page {
     dialog: Option<WiFiDialog>,
     /// WMDE: the open IP settings dialog.
     ip_editor: Option<super::ip_settings::Editor>,
+    /// WMDE: the open hidden network dialog.
+    hidden_editor: Option<super::hidden_wifi::Editor>,
     view_more_popup: Option<network_manager::SSID>,
     connecting: BTreeSet<network_manager::SSID>,
     ssid_to_uuid: BTreeMap<Box<str>, Box<str>>,
@@ -177,6 +181,15 @@ impl page::Page<crate::pages::Message> for Page {
                 editor
                     .view()
                     .map(Message::IpSettings)
+                    .map(crate::pages::Message::WiFi),
+            );
+        }
+
+        if let Some(editor) = self.hidden_editor.as_ref() {
+            return Some(
+                editor
+                    .view()
+                    .map(Message::HiddenNetwork)
                     .map(crate::pages::Message::WiFi),
             );
         }
@@ -293,7 +306,6 @@ impl page::Page<crate::pages::Message> for Page {
     fn header_view(&self) -> Option<cosmic::Element<'_, crate::pages::Message>> {
         Some(
             widget::button::standard(fl!("add-network"))
-                .trailing_icon(icon::from_name("window-pop-out-symbolic"))
                 .on_press(Message::AddNetwork)
                 .apply(widget::container)
                 .width(Length::Fill)
@@ -333,6 +345,7 @@ impl page::Page<crate::pages::Message> for Page {
         self.active_device = None;
         self.view_more_popup = None;
         self.ip_editor = None;
+        self.hidden_editor = None;
         self.nm_state = None;
         self.ssid_to_uuid.clear();
         self.connecting.clear();
@@ -501,7 +514,16 @@ impl Page {
                 return cosmic::task::message(crate::app::Message::OpenContextDrawer(self.entity));
             }
             Message::AddNetwork => {
-                tokio::task::spawn(super::nm_add_wifi());
+                self.hidden_editor = Some(super::hidden_wifi::Editor::default());
+            }
+            Message::HiddenNetwork(message) => {
+                let nm = self.nm_state.as_ref().map(|state| &state.conn);
+                let device = self
+                    .active_device
+                    .as_ref()
+                    .map(|device| device.path.clone());
+                return super::hidden_wifi::update(&mut self.hidden_editor, nm, device, message)
+                    .map(|message| Message::HiddenNetwork(message).into());
             }
             Message::Connect(ssid) => {
                 if let Some(nm) = self.nm_state.as_mut() {

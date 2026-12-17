@@ -4,6 +4,8 @@
 pub mod backend;
 // WMDE: bridges and VLANs, made without nm-connection-editor.
 pub mod bridges;
+// WMDE: adding a hidden Wi-Fi network without nm-connection-editor.
+pub mod hidden_wifi;
 // WMDE: own IP settings dialog in place of nm-connection-editor.
 pub mod ip_settings;
 pub mod vpn;
@@ -387,10 +389,6 @@ impl Page {
 
         Task::none()
     }
-}
-
-async fn nm_add_wifi() -> Result<(), String> {
-    nm_connection_editor(&["--type=802-11-wireless", "-c"]).await
 }
 
 async fn nm_edit_connection(uuid: &str) -> Result<(), String> {
