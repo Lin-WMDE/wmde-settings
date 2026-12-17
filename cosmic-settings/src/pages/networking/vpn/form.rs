@@ -563,7 +563,12 @@ async fn load(nm: &NetworkManager, uuid: &str) -> Result<Option<Loaded>, String>
 
     // A plugin keeps no secret in the profile when they are an agent's: then there is none.
     // Unread secrets lock the secret fields, and the save leaves the stored ones alone.
-    let stored = backend::stored_secrets(nm, &saved.path, "vpn").await;
+    // OpenConnect keeps none at all: signing in gives them, and the form has no field for them.
+    let stored = if kind == Kind::OpenConnect {
+        Some(RawSettings::new())
+    } else {
+        backend::stored_secrets(nm, &saved.path, "vpn").await
+    };
     let secrets_known = stored.is_some();
     let secrets: HashMap<String, String> = stored
         .unwrap_or_default()
