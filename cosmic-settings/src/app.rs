@@ -382,17 +382,23 @@ impl cosmic::Application for SettingsApp {
             let search =
                 text_input::search_input(crate::fl!("search-settings"), &self.search_input)
                     .id(self.search_id.clone())
-                    .on_clear(cosmic::Action::App(Message::SearchClear))
                     .on_input(|phrase| cosmic::Action::App(Message::SearchChanged(phrase)))
                     .on_submit(|_| cosmic::Action::App(Message::SearchSubmit))
-                    .width(Length::Fill)
-                    .apply(container)
-                    .padding([
-                        spacing.space_xxs,
-                        spacing.space_xxs,
-                        spacing.space_xxxs,
-                        spacing.space_xxs,
-                    ]);
+                    .width(Length::Fill);
+            // The clear button only once there is something to clear: the field is always on
+            // screen, and `on_clear` draws the button whatever the text.
+            let search = if self.search_input.is_empty() {
+                search
+            } else {
+                search.on_clear(cosmic::Action::App(Message::SearchClear))
+            }
+            .apply(container)
+            .padding([
+                spacing.space_xxs,
+                spacing.space_xxs,
+                spacing.space_xxxs,
+                spacing.space_xxs,
+            ]);
 
             cosmic::widget::row::with_children(vec![
                 column::with_children(vec![search.into(), list.into()])
