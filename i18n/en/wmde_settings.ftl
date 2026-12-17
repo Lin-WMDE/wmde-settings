@@ -1430,6 +1430,7 @@ vpn-add = Add a VPN connection
     .no-file = none
     .choose = Choose
     .choose-file-title = Choose a certificate or key file
+    .secrets-unread = The stored passwords and keys could not be read: they stay as they are, and their fields are locked.
 vpn-add-error =
     .server = The server address cannot contain spaces.
     .ike-psk = IKEv2 pre-shared key: at least { $length } characters.

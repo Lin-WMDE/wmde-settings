@@ -554,17 +554,8 @@ async fn take_vpn_section(nm: &NetworkManager, uuid: &str, from: &str) -> Result
         .await
         .map_err(|why| why.to_string())?;
 
-    let proxy = zbus::Proxy::new(
-        nm.dbus_connection(),
-        NM_DEST,
-        source.path,
-        NM_SETTINGS_CONNECTION,
-    )
-    .await
-    .map_err(|why| why.to_string())?;
     // A plugin keeps no secret in the profile when they are the agent's: nothing to carry.
-    let secrets: RawSettings = proxy
-        .call("GetSecrets", &("vpn",))
+    let secrets = backend::stored_secrets(nm, &source.path, "vpn")
         .await
         .unwrap_or_default();
 

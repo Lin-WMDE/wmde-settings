@@ -158,6 +158,9 @@ pub enum Message {
 
 type VpnValues = (HashMap<String, String>, HashMap<String, String>);
 
+/// `vpn.data` and, when the stored secrets were read, `vpn.secrets` of an edited profile.
+type SavedValues = (HashMap<String, String>, Option<HashMap<String, String>>);
+
 /// Where an edited profile lives.
 #[derive(Clone, Debug)]
 pub struct Target {
@@ -183,6 +186,8 @@ pub struct Loaded {
     ignore_cert: bool,
     ike: String,
     esp: String,
+    /// The stored secrets were read; when not, the save leaves them alone.
+    secrets_known: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,6 +203,8 @@ pub struct Editor {
     /// The profile being edited; `None` for a new one.
     target: Option<Target>,
     loading: bool,
+    /// The stored secrets were read, or there are none yet: the secret fields are live.
+    secrets_known: bool,
     kind: Kind,
     kinds: Vec<String>,
     /// `name=` of the installed plugins.
@@ -229,6 +236,7 @@ impl Default for Editor {
         Self {
             target: None,
             loading: false,
+            secrets_known: true,
             kind: Kind::L2tp,
             kinds: Kind::ALL.iter().map(|kind| kind.label()).collect(),
             installed: plugin::plugin_names(),
@@ -381,7 +389,10 @@ pub fn update(
 
             // Editing: the profile as it is now, with the form over it.
             let edited = form.kind;
-            let form_values = form.vpn_values();
+            // Unread secrets are not the form's to write: the stored ones stay.
+            let form_values = form
+                .vpn_values()
+                .map(|(data, secrets)| (data, form.secrets_known.then_some(secrets)));
             let name = form.name.trim().to_owned();
             return cosmic::task::future(async move {
                 Message::Created(update_profile(&nm, &target, edited, name, form_values).await)
@@ -505,19 +516,11 @@ async fn load(nm: &NetworkManager, uuid: &str) -> Result<Option<Loaded>, String>
         .unwrap_or_default();
 
     // A plugin keeps no secret in the profile when they are an agent's: then there is none.
-    let proxy = zbus::Proxy::new(
-        nm.dbus_connection(),
-        "org.freedesktop.NetworkManager",
-        saved.path.clone(),
-        "org.freedesktop.NetworkManager.Settings.Connection",
-    )
-    .await
-    .map_err(|why| why.to_string())?;
-    let stored: RawSettings = proxy
-        .call("GetSecrets", &("vpn",))
-        .await
-        .unwrap_or_default();
+    // Unread secrets lock the secret fields, and the save leaves the stored ones alone.
+    let stored = backend::stored_secrets(nm, &saved.path, "vpn").await;
+    let secrets_known = stored.is_some();
     let secrets: HashMap<String, String> = stored
+        .unwrap_or_default()
         .get("vpn")
         .and_then(|vpn| vpn.get("secrets"))
         .and_then(|secrets| secrets.try_clone().ok())
@@ -533,7 +536,11 @@ async fn load(nm: &NetworkManager, uuid: &str) -> Result<Option<Loaded>, String>
         saved.id,
         &data,
         &secrets,
-    ))
+    )
+    .map(|loaded| Loaded {
+        secrets_known,
+        ..loaded
+    }))
 }
 
 /// The form of a profile's `vpn.data` and secrets; `None` when the form cannot show it whole.
@@ -572,6 +579,7 @@ fn loaded(
         ignore_cert: false,
         ike: String::new(),
         esp: String::new(),
+        secrets_known: true,
     };
 
     match kind {
@@ -642,7 +650,7 @@ async fn update_profile(
     target: &Target,
     kind: Kind,
     name: String,
-    values: Result<VpnValues, String>,
+    values: Result<SavedValues, String>,
 ) -> Result<(), String> {
     let (new_data, secrets) = values?;
     let existing = nm
@@ -674,7 +682,7 @@ fn merge(
     kind: Kind,
     name: &str,
     new_data: HashMap<String, String>,
-    secrets: HashMap<String, String>,
+    secrets: Option<HashMap<String, String>>,
 ) -> Result<RawSettings, String> {
     let owned = |value: Value<'_>| backend::owned(value).map_err(|why| why.to_string());
 
@@ -694,7 +702,10 @@ fn merge(
     }
     data.extend(new_data);
     vpn.insert("data".into(), owned(Value::from(data))?);
-    vpn.insert("secrets".into(), owned(Value::from(secrets))?);
+    // Without secrets in it, Update keeps the stored ones.
+    if let Some(secrets) = secrets {
+        vpn.insert("secrets".into(), owned(Value::from(secrets))?);
+    }
 
     Ok(existing)
 }
@@ -717,6 +728,7 @@ impl Editor {
         self.ignore_cert = loaded.ignore_cert;
         self.ike = loaded.ike;
         self.esp = loaded.esp;
+        self.secrets_known = loaded.secrets_known;
     }
 
     fn secret(&self, which: Secret) -> &SecureString {
@@ -766,7 +778,8 @@ impl Editor {
             Kind::L2tp => {
                 required(&self.user)?;
                 match self.ipsec_auth {
-                    IpsecAuth::Psk => required(self.psk.unsecure()),
+                    IpsecAuth::Psk if self.secrets_known => required(self.psk.unsecure()),
+                    IpsecAuth::Psk => Ok(()),
                     IpsecAuth::Certificate => {
                         file(FileField::MachineCert)?;
                         file(FileField::MachineKey)
@@ -780,6 +793,7 @@ impl Editor {
                     file(FileField::IkeUserCert)?;
                     file(FileField::IkeUserKey)
                 }
+                IkeAuth::Psk if !self.secrets_known => Ok(()),
                 IkeAuth::Psk => {
                     required(self.psk.unsecure())?;
                     if self.psk.unsecure().len() < IKE_PSK_MIN {
@@ -1219,6 +1233,10 @@ impl Editor {
             Kind::WireGuard | Kind::OpenVpn => (),
         }
 
+        if !self.secrets_known {
+            content = content.push(widget::text::caption(fl!("vpn-add", "secrets-unread")));
+        }
+
         content
     }
 
@@ -1251,18 +1269,21 @@ impl Editor {
     }
 
     fn secret_row(&self, label: String, which: Secret) -> Element<'_, Message> {
-        settings::item(
-            label,
-            widget::text_input::secure_input(
-                "",
-                self.secret(which).unsecure(),
-                Some(Message::ToggleSecret(which)),
-                self.hidden[which as usize],
-            )
-            .on_input(move |value| Message::Secret(which, SecureString::from(value)))
-            .width(Length::Fixed(260.0)),
+        let input = widget::text_input::secure_input(
+            "",
+            self.secret(which).unsecure(),
+            Some(Message::ToggleSecret(which)),
+            self.hidden[which as usize],
         )
-        .into()
+        .width(Length::Fixed(260.0));
+        // An input without `on_input` is locked: unread secrets are not the form's to change.
+        let input = if self.secrets_known {
+            input.on_input(move |value| Message::Secret(which, SecureString::from(value)))
+        } else {
+            input
+        };
+
+        settings::item(label, input).into()
     }
 
     fn file_row(&self, label: String, field: FileField) -> Element<'_, Message> {
@@ -1500,7 +1521,7 @@ mod tests {
             )]),
         );
         let (data, secrets) = form.vpn_values().unwrap();
-        let merged = merge(existing, Kind::L2tp, "Office", data, secrets).unwrap();
+        let merged = merge(existing, Kind::L2tp, "Office", data, Some(secrets)).unwrap();
         let data = super::tests::data(&merged);
         assert_eq!(data["mru"], "1400");
         assert!(!data.contains_key("ipsec-ike"));

@@ -674,18 +674,10 @@ async fn load(nm: &NetworkManager, uuid: &str) -> Result<(OwnedObjectPath, Form)
         .await
         .map_err(|why| why.to_string())?;
 
-    let connection = zbus::Proxy::new(
-        nm.dbus_connection(),
-        NM_DEST,
-        saved.path.clone(),
-        NM_SETTINGS_CONNECTION,
-    )
-    .await
-    .map_err(|why| why.to_string())?;
-    let secrets: RawSettings = connection
-        .call("GetSecrets", &("wireguard",))
+    // Without the private key the dialog could only write the profile without it.
+    let secrets = backend::stored_secrets(nm, &saved.path, "wireguard")
         .await
-        .map_err(|why| why.to_string())?;
+        .ok_or_else(|| "the stored secrets could not be read".to_owned())?;
 
     let empty = HashMap::new();
     let wg = raw.get("wireguard").unwrap_or(&empty);

@@ -1485,6 +1485,38 @@ pub async fn add_wired_connection(
     Ok(UUID::from(uuid))
 }
 
+/// WMDE: how long a read of a profile's secrets may take. NetworkManager asks the secret agents
+/// of the session for them, and an agent that waits for its user holds the call.
+pub const SECRETS_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// WMDE: the stored secrets of one setting of a profile; `None` when they could not be read in
+/// time or at all.
+pub async fn stored_secrets(
+    nm: &NetworkManager,
+    path: &OwnedObjectPath,
+    setting: &str,
+) -> Option<RawSettings> {
+    let proxy = zbus::Proxy::new(
+        nm.dbus_connection(),
+        NM_DEST,
+        path.clone(),
+        NM_SETTINGS_CONNECTION,
+    )
+    .await
+    .ok()?;
+    match tokio::time::timeout(SECRETS_TIMEOUT, proxy.call("GetSecrets", &(setting,))).await {
+        Ok(Ok(secrets)) => Some(secrets),
+        Ok(Err(why)) => {
+            tracing::warn!(%why, setting, "failed to read the stored secrets");
+            None
+        }
+        Err(_) => {
+            tracing::warn!(setting, "no answer for the stored secrets in time");
+            None
+        }
+    }
+}
+
 /// WMDE: kernel limit on an interface name, without the terminating NUL.
 pub const IFNAME_MAX: usize = 15;
 
