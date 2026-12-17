@@ -99,6 +99,10 @@ url = "2.5.9"
 uuid = { version = "1.29", features = ["v4"], optional = true }
 # WMDE: QEMU's bridge ACL, read for the bridges page; its root helper is built on its own.
 wmde-bridge-acl = { path = "../pages/bridge-acl", optional = true }
+# WMDE: WireGuard keys made in Settings, without wireguard-tools.
+x25519-dalek = { version = "2.0", features = ["static_secrets"], optional = true }
+base64 = { version = "0.22", optional = true }
+rand_core = { version = "0.6", features = ["getrandom"], optional = true }
 xkb-data = "0.2.2"
 xkeysym = { version = "0.2.1", optional = true }
 zbus = { version = "6.5", default-features = false, features = [
@@ -196,6 +200,9 @@ page-networking = [
     "dep:secret-service",
     "dep:uuid",
     "dep:wmde-bridge-acl",
+    "dep:x25519-dalek",
+    "dep:base64",
+    "dep:rand_core",
     "dep:zbus",
 ]
 page-power = ["dep:upower-zbus", "dep:zbus"]

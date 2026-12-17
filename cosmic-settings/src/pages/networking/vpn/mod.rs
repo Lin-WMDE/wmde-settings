@@ -24,6 +24,9 @@ use super::backend::nm_secret_agent::{self, PasswordFlag};
 use super::backend::{NetworkManagerState, UUID};
 use crate::pages::networking::SecretSender;
 
+// WMDE: own WireGuard dialog in place of nm-connection-editor.
+mod wireguard;
+
 pub static SECURE_INPUT_VPN: LazyLock<widget::Id> = LazyLock::new(widget::Id::unique);
 
 pub type ConnectionId = Arc<str>;
@@ -81,6 +84,12 @@ pub enum Message {
     ViewMore(Option<ConnectionId>),
     /// Create a new wireguard connection
     WireGuardConfig,
+    /// WMDE: create a WireGuard connection from scratch.
+    NewWireGuard,
+    /// WMDE: open the WireGuard dialog for a new connection on this interface.
+    OpenNewWireGuard(String),
+    /// WMDE: a message of the WireGuard dialog.
+    WireGuard(wireguard::Message),
     /// Update the text input for the wireguard device name
     WireGuardDeviceInput(String),
 }
@@ -193,6 +202,8 @@ pub struct Page {
     dialog: Option<VpnDialog>,
     view_more_popup: Option<ConnectionId>,
     known_connections: IndexMap<UUID, ConnectionSettings>,
+    /// WMDE: the open WireGuard dialog.
+    wg_editor: Option<wireguard::Editor>,
     /// Withhold device update if the view more popup is shown.
     withheld_devices: Option<Vec<network_manager::devices::DeviceInfo>>,
     /// Withhold active connections update if the view more popup is shown.
@@ -220,6 +231,15 @@ impl page::Page<crate::pages::Message> for Page {
     }
 
     fn dialog(&'_ self) -> Option<Element<'_, crate::pages::Message>> {
+        if let Some(editor) = self.wg_editor.as_ref() {
+            return Some(
+                editor
+                    .view()
+                    .map(Message::WireGuard)
+                    .map(crate::pages::Message::Vpn),
+            );
+        }
+
         self.dialog.as_ref().map(|dialog| match dialog {
             VpnDialog::Error(error_kind, message) => {
                 let reason = widget::text::body(message.as_str()).wrapping(Wrapping::Word);
@@ -356,10 +376,15 @@ impl page::Page<crate::pages::Message> for Page {
     }
 
     fn header_view(&self) -> Option<Element<'_, crate::pages::Message>> {
+        // WMDE: import from a file, or make a WireGuard connection in place.
         Some(
-            widget::button::standard(fl!("add-network"))
-                .trailing_icon(icon::from_name("window-pop-out-symbolic"))
-                .on_press(Message::AddNetwork)
+            widget::row::with_capacity(2)
+                .push(widget::button::standard(fl!("vpn-import")).on_press(Message::AddNetwork))
+                .push(
+                    widget::button::standard(fl!("wireguard-editor", "new"))
+                        .on_press_maybe(self.nm_state.is_some().then_some(Message::NewWireGuard)),
+                )
+                .spacing(cosmic::theme::spacing().space_xs)
                 .apply(widget::container)
                 .width(Length::Fill)
                 .align_x(Alignment::End)
@@ -399,6 +424,7 @@ impl page::Page<crate::pages::Message> for Page {
         self.withheld_active_conns = None;
         self.withheld_devices = None;
         self.dialog = None;
+        self.wg_editor = None;
 
         if let Some(cancel) = self.nm_task.take() {
             _ = cancel.send(());
@@ -487,6 +513,40 @@ impl Page {
             }
             Message::NetworkManager(_event) => (),
             Message::AddNetwork => return add_network(),
+            Message::NewWireGuard => {
+                if let Some(NmState { ref conn, .. }) = self.nm_state {
+                    let nm = conn.clone();
+                    return cosmic::task::future(async move {
+                        let taken: Vec<String> = nm
+                            .list_saved_connections()
+                            .await
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter_map(|connection| connection.interface_name)
+                            .collect();
+                        let name = (0..)
+                            .map(|number| format!("wg{number}"))
+                            .find(|name| !taken.contains(name))
+                            .unwrap_or_default();
+                        Message::OpenNewWireGuard(name)
+                    });
+                }
+            }
+            Message::OpenNewWireGuard(interface) => {
+                self.wg_editor = Some(wireguard::Editor::new(interface));
+            }
+            Message::WireGuard(message) => {
+                let saved = matches!(message, wireguard::Message::Saved(Ok(())));
+                let nm = self.nm_state.as_ref().map(|state| &state.conn);
+                let task = wireguard::update(&mut self.wg_editor, nm, message)
+                    .map(|message| Message::WireGuard(message).into());
+                if saved {
+                    return task.chain(cosmic::task::message(crate::app::Message::from(
+                        Message::Refresh,
+                    )));
+                }
+                return task;
+            }
             Message::AddWireGuardDevice(device, filename, path) => {
                 self.dialog = Some(VpnDialog::WireGuardName(device, filename, path));
             }
@@ -570,6 +630,15 @@ impl Page {
             }
             Message::Settings(uuid) => {
                 self.close_popup_and_apply_updates();
+
+                // WMDE: WireGuard has its own dialog.
+                if let (Some(ConnectionSettings::Wireguard { .. }), Some(NmState { conn, .. })) =
+                    (self.known_connections.get(&uuid), self.nm_state.as_ref())
+                {
+                    let (editor, task) = wireguard::open(conn.clone(), uuid);
+                    self.wg_editor = Some(editor);
+                    return task.map(|message| Message::WireGuard(message).into());
+                }
 
                 return cosmic::task::future(async move {
                     super::nm_edit_connection(uuid.as_ref())

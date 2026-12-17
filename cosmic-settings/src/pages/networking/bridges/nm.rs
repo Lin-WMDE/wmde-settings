@@ -21,8 +21,7 @@ const NM_DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 /// `user.data` key of a bridge: the uuid of the card profile the bridge took over.
 const SOURCE_KEY: &str = "fun.wmde.bridge-source";
 
-/// Kernel limit on an interface name, without the terminating NUL.
-pub const IFNAME_MAX: usize = 15;
+pub use super::super::backend::IFNAME_MAX;
 
 /// Highest VLAN number; 0 and 4095 are reserved by 802.1Q.
 pub const VLAN_MAX: u16 = 4094;
@@ -398,15 +397,7 @@ pub async fn connect(nm: &NetworkManager, uuid: &str) -> Result<(), Error> {
     backend::activate(nm, connection.path, None).await
 }
 
-/// A valid name for a new interface: what the kernel accepts, in a portable alphabet.
-pub fn valid_interface_name(name: &str) -> bool {
-    (1..=IFNAME_MAX).contains(&name.len())
-        && name != "."
-        && name != ".."
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-}
+pub use super::super::backend::valid_interface_name;
 
 /// The first `br0`, `br1`, ... not in use.
 pub fn free_bridge_name(taken: &HashSet<String>) -> String {

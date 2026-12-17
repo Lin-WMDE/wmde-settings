@@ -1485,6 +1485,19 @@ pub async fn add_wired_connection(
     Ok(UUID::from(uuid))
 }
 
+/// WMDE: kernel limit on an interface name, without the terminating NUL.
+pub const IFNAME_MAX: usize = 15;
+
+/// WMDE: a valid name for a new interface: what the kernel accepts, in a portable alphabet.
+pub fn valid_interface_name(name: &str) -> bool {
+    (1..=IFNAME_MAX).contains(&name.len())
+        && name != "."
+        && name != ".."
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
 /// WMDE: the first name `name(1)`, `name(2)`, ... that is not taken.
 pub fn next_free_name(name: impl Fn(u32) -> String, taken: &[String]) -> String {
     (1..)
