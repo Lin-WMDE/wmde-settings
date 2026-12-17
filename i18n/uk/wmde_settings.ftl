@@ -1228,6 +1228,18 @@ hidden-wifi-error =
 ## WMDE: WireGuard і VPN без редактора зʼєднань
 
 vpn-import = Імпортувати з файлу
+    .other = Інші VPN
+vpn-plugin = Параметри VPN
+    .name = Назва
+    .username = Імʼя користувача
+    .password-kept = Зберігати пароль
+    .password-asked = Запитувати пароль щоразу
+    .replace = Замінити з файлу
+    .replace-note = Параметри самого VPN беруться лише з файлу. Назва й параметри IP зʼєднання при заміні лишаються.
+vpn-plugin-error =
+    .load = Не вдалося прочитати зʼєднання.
+    .save = Не вдалося зберегти зʼєднання.
+    .replace = Не вдалося замінити параметри з файлу: жоден установлений модуль VPN його не прийняв.
 wireguard-editor = WireGuard
     .new = Створити WireGuard
     .name = Назва

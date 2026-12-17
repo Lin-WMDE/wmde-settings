@@ -1387,6 +1387,18 @@ hidden-wifi-error =
 ## WMDE: WireGuard and VPN without the connection editor
 
 vpn-import = Import from file
+    .other = Other VPN
+vpn-plugin = VPN settings
+    .name = Name
+    .username = User name
+    .password-kept = Keep the password
+    .password-asked = Ask for the password every time
+    .replace = Replace from file
+    .replace-note = The VPN's own settings come only from a file. The connection's name and IP settings stay when it is replaced.
+vpn-plugin-error =
+    .load = Could not read the connection.
+    .save = Could not save the connection.
+    .replace = Could not replace the settings from the file: no installed VPN plugin took it.
 wireguard-editor = WireGuard
     .new = Create WireGuard
     .name = Name

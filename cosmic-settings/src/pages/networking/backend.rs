@@ -1991,7 +1991,8 @@ pub mod nm_secret_agent {
         Ok(secrets)
     }
 
-    async fn delete_secrets(uuid: &str) -> Result<(), Error> {
+    /// WMDE: also called by the VPN settings dialog when a password stops being saved.
+    pub(in crate::pages::networking) async fn delete_secrets(uuid: &str) -> Result<(), Error> {
         let ss = secret_service::SecretService::connect(secret_service::EncryptionType::Dh)
             .await
             .map_err(|err| Error(err.to_string()))?;

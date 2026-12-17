@@ -12,7 +12,6 @@ pub mod vpn;
 pub mod wifi;
 pub mod wired;
 
-use std::process::Stdio;
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -26,8 +25,6 @@ use self::backend as network_manager;
 use self::backend::devices::{DeviceState, DeviceType};
 
 pub type SecretSender = Arc<tokio::sync::Mutex<Option<tokio::sync::oneshot::Sender<SecureString>>>>;
-
-static NM_CONNECTION_EDITOR: &str = "nm-connection-editor";
 
 #[derive(Debug, Default)]
 pub struct Page {
@@ -389,17 +386,4 @@ impl Page {
 
         Task::none()
     }
-}
-
-async fn nm_edit_connection(uuid: &str) -> Result<(), String> {
-    nm_connection_editor(&[&["--edit=", uuid].concat()]).await
-}
-
-async fn nm_connection_editor(args: &[&str]) -> Result<(), String> {
-    tokio::process::Command::new(NM_CONNECTION_EDITOR)
-        .args(args)
-        .stderr(Stdio::piped())
-        .output()
-        .await
-        .apply(crate::utils::map_stderr_output)
 }

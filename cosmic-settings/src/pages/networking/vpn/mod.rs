@@ -24,7 +24,8 @@ use super::backend::nm_secret_agent::{self, PasswordFlag};
 use super::backend::{NetworkManagerState, UUID};
 use crate::pages::networking::SecretSender;
 
-// WMDE: own WireGuard dialog in place of nm-connection-editor.
+// WMDE: own dialogs in place of nm-connection-editor: WireGuard, and VPN plugins.
+mod plugin;
 mod wireguard;
 
 pub static SECURE_INPUT_VPN: LazyLock<widget::Id> = LazyLock::new(widget::Id::unique);
@@ -90,6 +91,8 @@ pub enum Message {
     OpenNewWireGuard(String),
     /// WMDE: a message of the WireGuard dialog.
     WireGuard(wireguard::Message),
+    /// WMDE: a message of the VPN plugin dialog.
+    Plugin(plugin::Message),
     /// Update the text input for the wireguard device name
     WireGuardDeviceInput(String),
 }
@@ -98,7 +101,6 @@ pub enum Message {
 pub enum ErrorKind {
     Config,
     Connect,
-    ConnectionEditor,
     ConnectionSettings,
     DbusConnection,
     OpenVpnConfigPath,
@@ -113,7 +115,6 @@ impl ErrorKind {
         match self {
             ErrorKind::Config => fl!("vpn-error", "config"),
             ErrorKind::Connect => fl!("vpn-error", "connect"),
-            ErrorKind::ConnectionEditor => fl!("vpn-error", "connection-editor"),
             ErrorKind::ConnectionSettings => fl!("vpn-error", "connection-settings"),
             ErrorKind::DbusConnection => fl!("dbus-connection-error"),
             ErrorKind::OpenVpnConfigPath => fl!("vpn-error", "openvpn-config-path"),
@@ -204,6 +205,8 @@ pub struct Page {
     known_connections: IndexMap<UUID, ConnectionSettings>,
     /// WMDE: the open WireGuard dialog.
     wg_editor: Option<wireguard::Editor>,
+    /// WMDE: the open VPN plugin dialog.
+    plugin_editor: Option<plugin::Editor>,
     /// Withhold device update if the view more popup is shown.
     withheld_devices: Option<Vec<network_manager::devices::DeviceInfo>>,
     /// Withhold active connections update if the view more popup is shown.
@@ -236,6 +239,15 @@ impl page::Page<crate::pages::Message> for Page {
                 editor
                     .view()
                     .map(Message::WireGuard)
+                    .map(crate::pages::Message::Vpn),
+            );
+        }
+
+        if let Some(editor) = self.plugin_editor.as_ref() {
+            return Some(
+                editor
+                    .view()
+                    .map(Message::Plugin)
                     .map(crate::pages::Message::Vpn),
             );
         }
@@ -425,6 +437,7 @@ impl page::Page<crate::pages::Message> for Page {
         self.withheld_devices = None;
         self.dialog = None;
         self.wg_editor = None;
+        self.plugin_editor = None;
 
         if let Some(cancel) = self.nm_task.take() {
             _ = cancel.send(());
@@ -535,6 +548,21 @@ impl Page {
             Message::OpenNewWireGuard(interface) => {
                 self.wg_editor = Some(wireguard::Editor::new(interface));
             }
+            Message::Plugin(message) => {
+                let changed = matches!(
+                    message,
+                    plugin::Message::Saved(Ok(())) | plugin::Message::Replaced(Ok(()))
+                );
+                let nm = self.nm_state.as_ref().map(|state| &state.conn);
+                let task = plugin::update(&mut self.plugin_editor, nm, message)
+                    .map(|message| Message::Plugin(message).into());
+                if changed {
+                    return task.chain(cosmic::task::message(crate::app::Message::from(
+                        Message::Refresh,
+                    )));
+                }
+                return task;
+            }
             Message::WireGuard(message) => {
                 let saved = matches!(message, wireguard::Message::Saved(Ok(())));
                 let nm = self.nm_state.as_ref().map(|state| &state.conn);
@@ -631,27 +659,21 @@ impl Page {
             Message::Settings(uuid) => {
                 self.close_popup_and_apply_updates();
 
-                // WMDE: WireGuard has its own dialog.
-                if let (Some(ConnectionSettings::Wireguard { .. }), Some(NmState { conn, .. })) =
-                    (self.known_connections.get(&uuid), self.nm_state.as_ref())
+                // WMDE: own dialogs in place of nm-connection-editor.
+                let Some(NmState { conn, .. }) = self.nm_state.as_ref() else {
+                    return Task::none();
+                };
+                if let Some(ConnectionSettings::Wireguard { .. }) =
+                    self.known_connections.get(&uuid)
                 {
                     let (editor, task) = wireguard::open(conn.clone(), uuid);
                     self.wg_editor = Some(editor);
                     return task.map(|message| Message::WireGuard(message).into());
                 }
 
-                return cosmic::task::future(async move {
-                    super::nm_edit_connection(uuid.as_ref())
-                        .then(|res| async move {
-                            match res {
-                                Ok(_) => Message::Refresh,
-                                Err(why) => {
-                                    Message::Error(ErrorKind::ConnectionEditor, why.to_string())
-                                }
-                            }
-                        })
-                        .await
-                });
+                let (editor, task) = plugin::open(conn.clone(), uuid);
+                self.plugin_editor = Some(editor);
+                return task.map(|message| Message::Plugin(message).into());
             }
             Message::Refresh => {
                 if let Some(NmState { ref conn, .. }) = self.nm_state {
@@ -1157,6 +1179,8 @@ fn add_network() -> Task<crate::app::Message> {
                 .glob("*.ovpn"),
         )
         .filter(FileFilter::new("WireGuard").glob("*.conf*"))
+        // WMDE: any other plugin takes its own files, tried by each installed importer.
+        .filter(FileFilter::new(&fl!("vpn-import", "other")).glob("*"))
         .open_file()
         .then(|result| async move {
             match result {
@@ -1189,9 +1213,13 @@ fn add_network() -> Task<crate::app::Message> {
                             );
                         };
 
-                        network_manager::import_openvpn(path)
-                            .await
-                            .map_err(|why| why.to_string())
+                        if path.extension().is_some_and(|ext| ext == "ovpn") {
+                            network_manager::import_openvpn(path)
+                                .await
+                                .map_err(|why| why.to_string())
+                        } else {
+                            plugin::import(&path).await.map(|_| ())
+                        }
                     };
 
                     match result {
