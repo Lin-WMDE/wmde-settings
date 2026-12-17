@@ -40,6 +40,14 @@ const OC_PROTOCOLS: [&str; 4] = ["anyconnect", "gp", "fortinet", "pulse"];
 /// The plugin checks `vpn.data` against its own keys, so the name does not go there.
 const OC_USER_KEY: &str = "fun.wmde.openconnect-user";
 
+/// The flags of what signing in to OpenConnect gives.
+const OC_SECRET_FLAGS: [&str; 4] = [
+    "cookie-flags",
+    "gateway-flags",
+    "gwcert-flags",
+    "resolve-flags",
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     L2tp,
@@ -510,7 +518,15 @@ fn managed_keys(kind: Kind) -> &'static [&'static str] {
             "password-flags",
             "userkey-password-flags",
         ],
-        Kind::OpenConnect => &["gateway", "protocol", "authtype"],
+        Kind::OpenConnect => &[
+            "gateway",
+            "protocol",
+            "authtype",
+            "cookie-flags",
+            "gateway-flags",
+            "gwcert-flags",
+            "resolve-flags",
+        ],
         Kind::WireGuard | Kind::OpenVpn => &[],
     }
 }
@@ -1045,6 +1061,11 @@ impl Editor {
                 set(&mut data, "gateway", server);
                 set(&mut data, "protocol", OC_PROTOCOLS[self.oc_protocol]);
                 set(&mut data, "authtype", "password");
+                // Not saved: with system-owned flags NetworkManager drops what the agent
+                // returns after signing in.
+                for key in OC_SECRET_FLAGS {
+                    set(&mut data, key, "2");
+                }
             }
 
             Kind::WireGuard | Kind::OpenVpn => return Err("not a form of its own".to_owned()),
@@ -1655,6 +1676,9 @@ mod tests {
         assert_eq!(data["protocol"], "gp");
         assert_eq!(data["gateway"], "vpn.example.com");
         assert_eq!(data["authtype"], "password");
+        for key in OC_SECRET_FLAGS {
+            assert_eq!(data[key], "2");
+        }
         assert!(!data.contains_key("user"));
         assert!(secrets(&settings).is_empty());
         let user = user_data_of(&settings);
