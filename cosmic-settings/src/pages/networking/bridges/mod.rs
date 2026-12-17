@@ -779,10 +779,11 @@ impl BridgeForm {
 impl VlanForm {
     /// The VLAN number, or why the VLAN cannot be made yet; `Err(None)` while a field is empty.
     fn problem(&self, snapshot: &nm::Snapshot) -> Result<u16, Option<String>> {
-        if self.number.trim().is_empty() || self.name.is_empty() {
+        if self.number.trim().is_empty() {
             return Err(None);
         }
 
+        // The number first: a bad one also empties the suggested name.
         let number = self
             .number
             .trim()
@@ -790,6 +791,10 @@ impl VlanForm {
             .ok()
             .filter(|number| (1..=nm::VLAN_MAX).contains(number))
             .ok_or_else(|| Some(fl!("bridges-error", "number")))?;
+
+        if self.name.is_empty() {
+            return Err(None);
+        }
 
         match name_problem(&self.name, snapshot) {
             Some(problem) => Err(Some(problem)),

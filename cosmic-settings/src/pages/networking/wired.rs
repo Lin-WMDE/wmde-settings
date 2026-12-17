@@ -281,9 +281,20 @@ impl Page {
                 let nm = conn.clone();
                 let interface = device.interface.clone();
                 return cosmic::task::future(async move {
-                    let taken = nm.list_saved_connection_ids().await.unwrap_or_default();
+                    // NetworkManager names its own profiles with an ASCII apostrophe in `uk`.
+                    let taken: Vec<String> = nm
+                        .list_saved_connection_ids()
+                        .await
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|id| id.replace(['\'', '\u{2019}'], "\u{2bc}"))
+                        .collect();
                     let name = network_manager::next_free_name(
-                        |number| fl!("wired-new-connection", number = number),
+                        // The name is stored in the profile: no bidi isolation marks in it.
+                        |number| {
+                            fl!("wired-new-connection", number = number)
+                                .replace(['\u{2068}', '\u{2069}'], "")
+                        },
                         &taken,
                     );
 
