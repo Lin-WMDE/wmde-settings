@@ -1,7 +1,7 @@
 // Copyright 2026 System76 <info@system76.com>
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::net::Ipv4Addr;
 use std::path::Path;
@@ -282,6 +282,8 @@ pub mod devices {
     pub struct KnownDeviceConnection {
         pub id: String,
         pub uuid: Arc<str>,
+        /// WMDE: the network profile the connection belongs to; `None` is every profile.
+        pub profile: Option<String>,
     }
 
     pub async fn list(
@@ -329,6 +331,8 @@ pub mod devices {
                 .map(|connection| KnownDeviceConnection {
                     id: connection.id.clone(),
                     uuid: Arc::from(connection.uuid.as_str()),
+                    profile: super::user_data(connection)
+                        .remove(crate::pages::networking::profiles::store::PROFILE_KEY),
                 })
                 .collect();
 
@@ -1459,7 +1463,7 @@ pub async fn add_wired_connection(
     name: &str,
 ) -> Result<UUID, Error> {
     let uuid = uuid::Uuid::new_v4().to_string();
-    let settings = RawSettings::from([
+    let mut settings = RawSettings::from([
         (
             "connection".to_owned(),
             section([
@@ -1480,6 +1484,7 @@ pub async fn add_wired_connection(
             section([("method", Value::from("auto"))])?,
         ),
     ]);
+    super::profiles::store::mark(&mut settings)?;
 
     add_connection(nm, &settings).await?;
     Ok(UUID::from(uuid))
@@ -1515,6 +1520,33 @@ pub async fn stored_secrets(
             None
         }
     }
+}
+
+/// WMDE: the uuids of the profiles that are up or coming up.
+pub async fn active_uuids(nm: &NetworkManager) -> Result<HashSet<String>, Error> {
+    let dbus = nm.dbus_connection();
+    let manager = zbus::Proxy::new(dbus, NM_DEST, NM_PATH, NM_IFACE).await?;
+    let paths: Vec<OwnedObjectPath> = manager.get_property("ActiveConnections").await?;
+
+    let mut uuids = HashSet::new();
+    for path in paths {
+        let active = zbus::Proxy::new(
+            dbus,
+            NM_DEST,
+            path,
+            "org.freedesktop.NetworkManager.Connection.Active",
+        )
+        .await?;
+        match active.get_property::<String>("Uuid").await {
+            Ok(uuid) => {
+                uuids.insert(uuid);
+            }
+            // The connection went down between the two calls.
+            Err(why) => tracing::debug!(%why, "active connection vanished"),
+        }
+    }
+
+    Ok(uuids)
 }
 
 /// WMDE: kernel limit on an interface name, without the terminating NUL.

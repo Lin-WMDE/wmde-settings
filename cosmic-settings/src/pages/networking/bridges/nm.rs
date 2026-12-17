@@ -11,10 +11,9 @@ use nmrs::raw::zvariant::{OwnedObjectPath, Value};
 use nmrs::{NetworkManager, SavedConnection};
 
 use super::super::backend::{self, Error, RawSettings, section};
+use super::super::profiles::store;
 
 const NM_DEST: &str = "org.freedesktop.NetworkManager";
-const NM_PATH: &str = "/org/freedesktop/NetworkManager";
-const NM_IFACE: &str = "org.freedesktop.NetworkManager";
 const NM_ACTIVE_CONNECTION: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const NM_DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 
@@ -84,7 +83,7 @@ pub async fn snapshot(nm: &NetworkManager) -> Result<Snapshot, Error> {
     let (devices, saved, active) = futures::join!(
         nm.list_devices(),
         nm.list_saved_connections(),
-        active_uuids(nm)
+        backend::active_uuids(nm)
     );
     let devices = devices?;
     let saved = saved?;
@@ -251,6 +250,7 @@ pub async fn create_bridge(nm: &NetworkManager, request: NewBridge) -> Result<Ar
         ("ipv4".to_owned(), ipv4),
         ("ipv6".to_owned(), ipv6),
     ]);
+    store::mark(&mut settings)?;
     let bridge_path = backend::add_connection(nm, &settings).await?;
 
     let Some(card) = request.port else {
@@ -260,7 +260,7 @@ pub async fn create_bridge(nm: &NetworkManager, request: NewBridge) -> Result<Ar
         return Ok(Arc::from(uuid));
     };
 
-    let port_settings = RawSettings::from([
+    let mut port_settings = RawSettings::from([
         (
             "connection".to_owned(),
             section([
@@ -279,6 +279,7 @@ pub async fn create_bridge(nm: &NetworkManager, request: NewBridge) -> Result<Ar
         ),
         ("802-3-ethernet".to_owned(), HashMap::new()),
     ]);
+    store::mark(&mut port_settings)?;
 
     let port_path = match backend::add_connection(nm, &port_settings).await {
         Ok(path) => path,
@@ -355,7 +356,7 @@ pub async fn create_vlan(
     interface: &str,
 ) -> Result<Arc<str>, Error> {
     let uuid = uuid::Uuid::new_v4().to_string();
-    let settings = RawSettings::from([
+    let mut settings = RawSettings::from([
         (
             "connection".to_owned(),
             section([
@@ -376,6 +377,7 @@ pub async fn create_vlan(
         ("ipv4".to_owned(), method("auto")?),
         ("ipv6".to_owned(), method("auto")?),
     ]);
+    store::mark(&mut settings)?;
 
     let path = backend::add_connection(nm, &settings).await?;
     if let Err(why) = backend::activate(nm, path, None).await {
@@ -497,26 +499,6 @@ async fn current_profile(
 
     let active = zbus::Proxy::new(dbus, NM_DEST, active, NM_ACTIVE_CONNECTION).await?;
     Ok(Some(active.get_property("Uuid").await?))
-}
-
-async fn active_uuids(nm: &NetworkManager) -> Result<HashSet<String>, Error> {
-    let dbus = nm.dbus_connection();
-    let manager = zbus::Proxy::new(dbus, NM_DEST, NM_PATH, NM_IFACE).await?;
-    let paths: Vec<OwnedObjectPath> = manager.get_property("ActiveConnections").await?;
-
-    let mut uuids = HashSet::new();
-    for path in paths {
-        let active = zbus::Proxy::new(dbus, NM_DEST, path, NM_ACTIVE_CONNECTION).await?;
-        match active.get_property::<String>("Uuid").await {
-            Ok(uuid) => {
-                uuids.insert(uuid);
-            }
-            // The connection went down between the two calls.
-            Err(why) => tracing::debug!(%why, "active connection vanished"),
-        }
-    }
-
-    Ok(uuids)
 }
 
 #[cfg(test)]

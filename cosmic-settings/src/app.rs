@@ -918,6 +918,14 @@ impl cosmic::Application for SettingsApp {
                     }
                 }
 
+                // WMDE: network profiles.
+                #[cfg(feature = "page-networking")]
+                crate::pages::Message::NetworkProfiles(message) => {
+                    if let Some(page) = self.pages.page_mut::<networking::profiles::Page>() {
+                        return page.update(message).map(Into::into);
+                    }
+                }
+
                 #[cfg(feature = "page-networking")]
                 crate::pages::Message::Vpn(message) => {
                     if let Some(page) = self.pages.page_mut::<networking::vpn::Page>() {

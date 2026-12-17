@@ -122,6 +122,9 @@ pub enum Message {
     TilingShortcuts(input::keyboard::shortcuts::ShortcutMessage),
     #[cfg(feature = "page-networking")]
     Bridges(networking::bridges::Message),
+    // WMDE: network profiles.
+    #[cfg(feature = "page-networking")]
+    NetworkProfiles(networking::profiles::Message),
     #[cfg(feature = "page-networking")]
     Vpn(networking::vpn::Message),
     #[cfg(feature = "page-networking")]

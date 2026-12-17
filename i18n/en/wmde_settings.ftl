@@ -1495,3 +1495,33 @@ wireguard-error =
     .allowed-ips = Peer { $number }: allowed IPs are IP addresses with a prefix, comma-separated.
     .preshared-key = Peer { $number }: the preshared key is 32 bytes in base64, 44 characters.
     .keepalive = Peer { $number }: keepalive is 0 to 65535 seconds.
+
+## WMDE: network profiles
+
+network-profiles = Network profiles
+    .desc = Sets of wired connections and an always-on VPN for different places
+    .add = Add profile
+    .edit = Edit profile
+    .create = Create
+    .name = Name
+    .vpn = Always-on VPN
+    .no-vpn = No VPN
+    .with-vpn = VPN: { $vpn }
+    .vpn-missing = VPN removed
+    .active = Active
+    .switch = Turn on
+    .none = No profiles yet: all connections are shared.
+    .note = A profile is turned on by hand. Wi-Fi networks and VPNs are shared by all profiles, and each Wi-Fi network keeps its own IP settings.
+    .vpn-note = The profile's network connects only together with this VPN: if the VPN does not connect, there is no network.
+    .wireguard-note = WireGuard turns on with the profile and stays on while the profile is active.
+    .vpn-needs-user = This VPN asks for a password or a sign-in: until someone answers, including before anyone logs in, the profile has no network.
+    .first-note = The first profile takes the current wired connections, bridges and VLANs and becomes active at once. The network does not change.
+    .next-note = A new profile gets its own DHCP connection on each wired card. Its IP settings are changed on the wired network page.
+network-profiles-delete = Remove profile "{ $name }"?
+    .connections = Its connections are removed with it: { $connections }.
+    .none = The profile has no connections of its own.
+    .last = This is the last profile: its connections stay and become shared.
+network-profiles-error =
+    .name-taken = A profile with this name already exists.
+    .action = Failed to change the network profiles.
+wired-profile = Profile "{ $name }"

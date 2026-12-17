@@ -93,6 +93,8 @@ pub struct Page {
     withheld_devices: Option<Vec<Arc<network_manager::devices::DeviceInfo>>>,
     /// Withhold active connections update if the view more popup is shown.
     withheld_active_conns: Option<Vec<ActiveConnectionInfo>>,
+    /// WMDE: network profiles by id, to name the profile of a connection.
+    profiles: super::profiles::store::Profiles,
 }
 
 #[derive(Debug)]
@@ -166,6 +168,8 @@ impl page::Page<crate::pages::Message> for Page {
     }
 
     fn on_enter(&mut self) -> cosmic::Task<crate::pages::Message> {
+        self.profiles = super::profiles::store::load();
+
         if self.nm_task.is_none() {
             return cosmic::task::future(async move {
                 nmrs::NetworkManager::new()
@@ -541,6 +545,20 @@ impl Page {
                     };
 
                     let identifier = widget::text::body(&connection.id).wrapping(Wrapping::Glyph);
+                    // WMDE: a connection of one network profile names it.
+                    let profile = connection
+                        .profile
+                        .as_deref()
+                        .and_then(|id| self.profiles.get(id))
+                        .map(|profile| {
+                            widget::text::caption(fl!(
+                                "wired-profile",
+                                name = profile.name.as_str()
+                            ))
+                        });
+                    let identifier = widget::column::with_capacity(2)
+                        .push(identifier)
+                        .push_maybe(profile);
 
                     let connect: Element<'_, Message> = if let Some(msg) = connect_msg {
                         widget::button::text(connect_txt).on_press(msg).into()

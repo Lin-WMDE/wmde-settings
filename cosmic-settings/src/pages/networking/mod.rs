@@ -8,6 +8,8 @@ pub mod bridges;
 pub mod hidden_wifi;
 // WMDE: own IP settings dialog in place of nm-connection-editor.
 pub mod ip_settings;
+// WMDE: network profiles.
+pub mod profiles;
 pub mod vpn;
 pub mod wifi;
 pub mod wired;
@@ -33,6 +35,9 @@ pub struct Page {
     devices: Vec<Arc<network_manager::devices::DeviceInfo>>,
     /// WMDE: the bridges and VLAN page.
     bridges: page::Entity,
+    /// WMDE: the network profiles page, and the name of the profile that is on.
+    profiles: page::Entity,
+    active_profile: String,
     vpn: page::Entity,
     wifi: page::Entity,
     wired: page::Entity,
@@ -93,6 +98,7 @@ impl page::Page<crate::pages::Message> for Page {
             wired_desc = fl!("xdg-entry-wired-comment");
             vpn_desc = fl!("xdg-entry-vpn-comment");
             bridges_desc = fl!("bridges-vlan", "desc");
+            profiles_desc = fl!("network-profiles", "desc");
         });
 
         let device_list = Section::default().descriptions(descriptions).view::<Self>(
@@ -232,6 +238,17 @@ impl page::Page<crate::pages::Message> for Page {
                             device: None,
                         },
                     ))
+                    // WMDE: the network profiles page.
+                    .push(crate::widget::page_list_item(
+                        fl!("network-profiles"),
+                        &descs[profiles_desc],
+                        &page.active_profile,
+                        "network-workgroup-symbolic",
+                        Message::OpenPage {
+                            page: page.profiles,
+                            device: None,
+                        },
+                    ))
                     .spacing(cosmic::theme::active().cosmic().spacing.space_s);
 
                 Element::from(device_list).map(crate::pages::Message::Networking)
@@ -242,6 +259,12 @@ impl page::Page<crate::pages::Message> for Page {
     }
 
     fn on_enter(&mut self) -> cosmic::Task<crate::pages::Message> {
+        // WMDE: the profile that is on, beside the profiles row.
+        self.active_profile = profiles::store::load()
+            .active()
+            .map(|profile| profile.name.clone())
+            .unwrap_or_default();
+
         if self.nm_task.is_none() {
             return cosmic::Task::future(async move {
                 nmrs::NetworkManager::new()
@@ -275,12 +298,14 @@ impl page::AutoBind<crate::pages::Message> for Page {
     ) -> cosmic_settings_page::Insert<crate::pages::Message> {
         let vpn = page.sub_page_with_id::<vpn::Page>();
         let bridges = page.sub_page_with_id::<bridges::Page>();
+        let profiles = page.sub_page_with_id::<profiles::Page>();
         let wifi = page.sub_page_with_id::<wifi::Page>();
         let wired = page.sub_page_with_id::<wired::Page>();
 
         let model = page.model.page_mut::<Self>().unwrap();
         model.vpn = vpn;
         model.bridges = bridges;
+        model.profiles = profiles;
         model.wifi = wifi;
         model.wired = wired;
 
