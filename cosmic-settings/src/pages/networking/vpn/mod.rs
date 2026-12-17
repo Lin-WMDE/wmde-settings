@@ -567,6 +567,15 @@ impl Page {
             }
             Message::AddVpn => self.form_editor = Some(form::Editor::default()),
             Message::Form(message) => {
+                if let form::Message::Unsupported(uuid) = &message {
+                    self.form_editor = None;
+                    if let Some(NmState { conn, .. }) = self.nm_state.as_ref() {
+                        let (editor, task) = plugin::open(conn.clone(), uuid.clone());
+                        self.plugin_editor = Some(editor);
+                        return task.map(|message| Message::Plugin(message).into());
+                    }
+                    return Task::none();
+                }
                 let next = match &message {
                     form::Message::Created(Ok(())) => Some(Message::Refresh),
                     form::Message::Continue(form::Kind::WireGuard) => Some(Message::NewWireGuard),
@@ -704,9 +713,11 @@ impl Page {
                     return task.map(|message| Message::WireGuard(message).into());
                 }
 
-                let (editor, task) = plugin::open(conn.clone(), uuid);
-                self.plugin_editor = Some(editor);
-                return task.map(|message| Message::Plugin(message).into());
+                // L2TP/IPsec, SSTP and IKEv2 open their form; anything it cannot show comes
+                // back as `Unsupported` and goes to the plugin dialog.
+                let (editor, task) = form::open(conn.clone(), uuid);
+                self.form_editor = Some(editor);
+                return task.map(|message| Message::Form(message).into());
             }
             Message::Refresh => {
                 if let Some(NmState { ref conn, .. }) = self.nm_state {
@@ -1219,7 +1230,12 @@ fn add_network() -> Task<crate::app::Message> {
             match result {
                 Ok(response) => {
                     let response_str = response.url().as_str();
-                    let result = if let Some(device) = response_str.strip_suffix(".conf") {
+                    // WMDE: a `.conf` is WireGuard's only when it has an `[Interface]`; L2TP's
+                    // importer takes `.conf` files too.
+                    let result = if let Some(device) = response_str
+                        .strip_suffix(".conf")
+                        .filter(|_| is_wireguard_file(response.url()))
+                    {
                         let Ok(path) = response.url().to_file_path() else {
                             return Message::Error(
                                 ErrorKind::WireGuardConfigPath,
@@ -1265,6 +1281,17 @@ fn add_network() -> Task<crate::app::Message> {
             }
         })
         .apply(cosmic::task::future)
+}
+
+/// WMDE: whether the file is a WireGuard configuration.
+fn is_wireguard_file(url: &url::Url) -> bool {
+    url.to_file_path()
+        .ok()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .is_some_and(|text| {
+            text.lines()
+                .any(|line| line.trim().eq_ignore_ascii_case("[Interface]"))
+        })
 }
 
 fn connection_settings(conn: nmrs::NetworkManager) -> Task<crate::app::Message> {

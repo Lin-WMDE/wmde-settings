@@ -7,12 +7,14 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use cosmic::iced::{Alignment, Length};
 use cosmic::widget::{self, icon, settings};
 use cosmic::{Apply, Element, Task};
 use nmrs::NetworkManager;
-use nmrs::raw::zvariant::Value;
+use nmrs::raw::zbus;
+use nmrs::raw::zvariant::{OwnedObjectPath, Value};
 use secure_string::SecureString;
 
 use super::super::backend::{self, RawSettings, section};
@@ -147,7 +149,40 @@ pub enum Message {
     Created(Result<(), String>),
     /// WireGuard or OpenVPN is chosen: the page opens its own way for it.
     Continue(Kind),
+    Loaded(Result<Box<Loaded>, String>),
+    /// The profile is of a kind or a sign-in the form does not show: the page opens the
+    /// plugin dialog instead.
+    Unsupported(Arc<str>),
     Cancel,
+}
+
+type VpnValues = (HashMap<String, String>, HashMap<String, String>);
+
+/// Where an edited profile lives.
+#[derive(Clone, Debug)]
+pub struct Target {
+    uuid: Arc<str>,
+    path: OwnedObjectPath,
+}
+
+/// A profile read back into the form.
+#[derive(Clone, Debug)]
+pub struct Loaded {
+    target: Target,
+    kind: Kind,
+    name: String,
+    server: String,
+    user: String,
+    password: SecureString,
+    psk: SecureString,
+    key_password: SecureString,
+    keep_password: bool,
+    ipsec_auth: IpsecAuth,
+    ike_auth: IkeAuth,
+    files: HashMap<FileField, PathBuf>,
+    ignore_cert: bool,
+    ike: String,
+    esp: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +195,9 @@ enum Problem {
 
 #[derive(Debug)]
 pub struct Editor {
+    /// The profile being edited; `None` for a new one.
+    target: Option<Target>,
+    loading: bool,
     kind: Kind,
     kinds: Vec<String>,
     /// `name=` of the installed plugins.
@@ -189,6 +227,8 @@ pub struct Editor {
 impl Default for Editor {
     fn default() -> Self {
         Self {
+            target: None,
+            loading: false,
             kind: Kind::L2tp,
             kinds: Kind::ALL.iter().map(|kind| kind.label()).collect(),
             installed: plugin::plugin_names(),
@@ -328,16 +368,38 @@ pub fn update(
 
             form.busy = true;
             form.error = None;
+            let Some(target) = form.target.clone() else {
+                return cosmic::task::future(async move {
+                    Message::Created(
+                        backend::add_connection(&nm, &settings)
+                            .await
+                            .map(|_| ())
+                            .map_err(|why| why.to_string()),
+                    )
+                });
+            };
+
+            // Editing: the profile as it is now, with the form over it.
+            let edited = form.kind;
+            let form_values = form.vpn_values();
+            let name = form.name.trim().to_owned();
             return cosmic::task::future(async move {
-                Message::Created(
-                    backend::add_connection(&nm, &settings)
-                        .await
-                        .map(|_| ())
-                        .map_err(|why| why.to_string()),
-                )
+                Message::Created(update_profile(&nm, &target, edited, name, form_values).await)
             });
         }
-        Message::Created(Ok(())) | Message::Cancel | Message::Continue(_) => *editor = None,
+        Message::Loaded(Ok(loaded)) => {
+            form.fill_from(*loaded);
+            form.loading = false;
+        }
+        Message::Loaded(Err(why)) => {
+            tracing::error!(why, "failed to read the VPN connection");
+            form.loading = false;
+            form.error = Some(fl!("vpn-plugin-error", "load"));
+        }
+        Message::Created(Ok(()))
+        | Message::Cancel
+        | Message::Continue(_)
+        | Message::Unsupported(_) => *editor = None,
         Message::Created(Err(why)) => {
             tracing::error!(why, "failed to save the VPN connection");
             form.busy = false;
@@ -348,7 +410,315 @@ pub fn update(
     Task::none()
 }
 
+/// Opens the dialog on an existing profile. A kind or a sign-in the form does not show answers
+/// `Unsupported`, and the page opens the plugin dialog instead.
+pub fn open(nm: NetworkManager, uuid: Arc<str>) -> (Editor, Task<Message>) {
+    let editor = Editor {
+        loading: true,
+        ..Editor::default()
+    };
+    let task = cosmic::task::future(async move {
+        match load(&nm, &uuid).await {
+            Ok(Some(loaded)) => Message::Loaded(Ok(Box::new(loaded))),
+            Ok(None) => Message::Unsupported(uuid),
+            Err(why) => Message::Loaded(Err(why)),
+        }
+    });
+    (editor, task)
+}
+
+/// `vpn.data` keys the form writes for a kind: replaced on save, the rest of the profile kept.
+fn managed_keys(kind: Kind) -> &'static [&'static str] {
+    match kind {
+        Kind::L2tp => &[
+            "gateway",
+            "user",
+            "user-auth-type",
+            "ipsec-enabled",
+            "machine-auth-type",
+            "machine-ca",
+            "machine-cert",
+            "machine-key",
+            "ipsec-ike",
+            "ipsec-esp",
+            "password-flags",
+            "ipsec-psk-flags",
+            "machine-certpass-flags",
+            "user-certpass-flags",
+        ],
+        Kind::Sstp => &[
+            "gateway",
+            "user",
+            "ca-cert",
+            "ignore-cert-warn",
+            "password-flags",
+            "tls-user-key-secret-flags",
+            "proxy-password-flags",
+        ],
+        Kind::Ikev2 => &[
+            "address",
+            "virtual",
+            "certificate",
+            "method",
+            "user",
+            "cert-source",
+            "usercert",
+            "userkey",
+            "proposal",
+            "ike",
+            "esp",
+            "password-flags",
+            "userkey-password-flags",
+        ],
+        Kind::WireGuard | Kind::OpenVpn => &[],
+    }
+}
+
+/// Reads a profile into the form; `None` when the form cannot show it whole: another plugin,
+/// L2TP without IPsec or with a user certificate, SSTP by TLS, IKEv2 by agent or smartcard.
+async fn load(nm: &NetworkManager, uuid: &str) -> Result<Option<Loaded>, String> {
+    let saved = nm
+        .get_saved_connection(uuid)
+        .await
+        .map_err(|why| why.to_string())?;
+    let raw = nm
+        .get_saved_connection_raw(uuid)
+        .await
+        .map_err(|why| why.to_string())?;
+
+    let vpn = raw.get("vpn");
+    let service = vpn
+        .and_then(|vpn| vpn.get("service-type"))
+        .and_then(|value| <&str>::try_from(value).ok())
+        .unwrap_or_default();
+    let Some(kind) = Kind::ALL
+        .into_iter()
+        .find(|kind| kind.plugin().is_some() && kind.service() == service)
+    else {
+        return Ok(None);
+    };
+
+    let data: HashMap<String, String> = vpn
+        .and_then(|vpn| vpn.get("data"))
+        .and_then(|data| data.try_clone().ok())
+        .and_then(|data| HashMap::try_from(data).ok())
+        .unwrap_or_default();
+
+    // A plugin keeps no secret in the profile when they are an agent's: then there is none.
+    let proxy = zbus::Proxy::new(
+        nm.dbus_connection(),
+        "org.freedesktop.NetworkManager",
+        saved.path.clone(),
+        "org.freedesktop.NetworkManager.Settings.Connection",
+    )
+    .await
+    .map_err(|why| why.to_string())?;
+    let stored: RawSettings = proxy
+        .call("GetSecrets", &("vpn",))
+        .await
+        .unwrap_or_default();
+    let secrets: HashMap<String, String> = stored
+        .get("vpn")
+        .and_then(|vpn| vpn.get("secrets"))
+        .and_then(|secrets| secrets.try_clone().ok())
+        .and_then(|secrets| HashMap::try_from(secrets).ok())
+        .unwrap_or_default();
+
+    Ok(loaded(
+        kind,
+        Target {
+            uuid: Arc::from(uuid),
+            path: saved.path,
+        },
+        saved.id,
+        &data,
+        &secrets,
+    ))
+}
+
+/// The form of a profile's `vpn.data` and secrets; `None` when the form cannot show it whole.
+fn loaded(
+    kind: Kind,
+    target: Target,
+    name: String,
+    data: &HashMap<String, String>,
+    secrets: &HashMap<String, String>,
+) -> Option<Loaded> {
+    let get = |key: &str| data.get(key).cloned().unwrap_or_default();
+    let secret = |key: &str| SecureString::from(secrets.get(key).cloned().unwrap_or_default());
+    let yes = |key: &str| data.get(key).is_some_and(|value| value == "yes");
+    let mut files = HashMap::new();
+    let mut file = |field, key: &str| {
+        if let Some(path) = data.get(key).filter(|path| !path.is_empty()) {
+            files.insert(field, PathBuf::from(path));
+        }
+    };
+
+    let mut form = Loaded {
+        target,
+        kind,
+        name,
+        server: String::new(),
+        user: get("user"),
+        password: secret("password"),
+        psk: SecureString::from(String::new()),
+        key_password: SecureString::from(String::new()),
+        keep_password: data
+            .get("password-flags")
+            .is_none_or(|flags| flags != FLAG_ASKED),
+        ipsec_auth: IpsecAuth::Psk,
+        ike_auth: IkeAuth::Eap,
+        files: HashMap::new(),
+        ignore_cert: false,
+        ike: String::new(),
+        esp: String::new(),
+    };
+
+    match kind {
+        Kind::L2tp => {
+            if !yes("ipsec-enabled") || data.get("user-auth-type").is_some_and(|t| t == "tls") {
+                return None;
+            }
+            form.server = get("gateway");
+            form.ike = get("ipsec-ike");
+            form.esp = get("ipsec-esp");
+            if data.get("machine-auth-type").is_some_and(|t| t == "tls") {
+                form.ipsec_auth = IpsecAuth::Certificate;
+                form.key_password = secret("machine-certpass");
+                file(FileField::MachineCa, "machine-ca");
+                file(FileField::MachineCert, "machine-cert");
+                file(FileField::MachineKey, "machine-key");
+            } else {
+                form.psk = secret("ipsec-psk");
+            }
+        }
+        Kind::Sstp => {
+            if data.get("connection-type").is_some_and(|t| t == "tls") {
+                return None;
+            }
+            form.server = get("gateway");
+            form.ignore_cert = yes("ignore-cert-warn");
+            file(FileField::SstpCa, "ca-cert");
+        }
+        Kind::Ikev2 => {
+            if data
+                .get("cert-source")
+                .is_some_and(|source| source != "file")
+            {
+                return None;
+            }
+            form.server = get("address");
+            file(FileField::IkeServerCert, "certificate");
+            match data.get("method").map(String::as_str) {
+                Some("eap") | None => form.ike_auth = IkeAuth::Eap,
+                Some("cert") => {
+                    form.ike_auth = IkeAuth::Certificate;
+                    form.key_password = secret("userkey-password");
+                    file(FileField::IkeUserCert, "usercert");
+                    file(FileField::IkeUserKey, "userkey");
+                }
+                Some("psk") => {
+                    form.ike_auth = IkeAuth::Psk;
+                    form.psk = secret("password");
+                    form.password = SecureString::from(String::new());
+                }
+                Some(_) => return None,
+            }
+            if yes("proposal") {
+                form.ike = get("ike");
+                form.esp = get("esp");
+            }
+        }
+        Kind::WireGuard | Kind::OpenVpn => return None,
+    }
+
+    form.files = files;
+    Some(form)
+}
+
+/// Writes the form over the profile as it is now.
+async fn update_profile(
+    nm: &NetworkManager,
+    target: &Target,
+    kind: Kind,
+    name: String,
+    values: Result<VpnValues, String>,
+) -> Result<(), String> {
+    let (new_data, secrets) = values?;
+    let existing = nm
+        .get_saved_connection_raw(&target.uuid)
+        .await
+        .map_err(|why| why.to_string())?;
+    let settings = merge(existing, kind, &name, new_data, secrets)?;
+
+    let proxy = zbus::Proxy::new(
+        nm.dbus_connection(),
+        "org.freedesktop.NetworkManager",
+        target.path.clone(),
+        "org.freedesktop.NetworkManager.Settings.Connection",
+    )
+    .await
+    .map_err(|why| why.to_string())?;
+    proxy
+        .call_method("Update", &(settings,))
+        .await
+        .map_err(|why| why.to_string())?;
+    Ok(())
+}
+
+/// `existing` with the form's values over it. Keys the form writes are replaced; others, from
+/// an import or another editor, stay. The form read every secret it shows, so the secrets it
+/// sends are the whole set.
+fn merge(
+    mut existing: RawSettings,
+    kind: Kind,
+    name: &str,
+    new_data: HashMap<String, String>,
+    secrets: HashMap<String, String>,
+) -> Result<RawSettings, String> {
+    let owned = |value: Value<'_>| backend::owned(value).map_err(|why| why.to_string());
+
+    existing
+        .entry("connection".to_owned())
+        .or_default()
+        .insert("id".into(), owned(Value::from(name))?);
+
+    let vpn = existing.entry("vpn".to_owned()).or_default();
+    let mut data = vpn
+        .get("data")
+        .and_then(|data| data.try_clone().ok())
+        .and_then(|data| HashMap::<String, String>::try_from(data).ok())
+        .unwrap_or_default();
+    for key in managed_keys(kind) {
+        data.remove(*key);
+    }
+    data.extend(new_data);
+    vpn.insert("data".into(), owned(Value::from(data))?);
+    vpn.insert("secrets".into(), owned(Value::from(secrets))?);
+
+    Ok(existing)
+}
+
 impl Editor {
+    fn fill_from(&mut self, loaded: Loaded) {
+        self.advanced = !loaded.ike.is_empty() || !loaded.esp.is_empty();
+        self.target = Some(loaded.target);
+        self.kind = loaded.kind;
+        self.name = loaded.name;
+        self.server = loaded.server;
+        self.user = loaded.user;
+        self.password = loaded.password;
+        self.psk = loaded.psk;
+        self.key_password = loaded.key_password;
+        self.keep_password = loaded.keep_password;
+        self.ipsec_auth = loaded.ipsec_auth;
+        self.ike_auth = loaded.ike_auth;
+        self.files = loaded.files;
+        self.ignore_cert = loaded.ignore_cert;
+        self.ike = loaded.ike;
+        self.esp = loaded.esp;
+    }
+
     fn secret(&self, which: Secret) -> &SecureString {
         match which {
             Secret::Password => &self.password,
@@ -423,10 +793,10 @@ impl Editor {
         }
     }
 
-    /// The profile as `AddConnection` takes it. Every secret of the plugin gets its flags
+    /// `vpn.data` and `vpn.secrets` of the form. Every secret of the plugin gets its flags
     /// written out, `4` for those this way of signing in does not use: the network applet asks
     /// for exactly the secrets flagged `1` or `2`.
-    fn settings(&self) -> Result<RawSettings, String> {
+    fn vpn_values(&self) -> Result<VpnValues, String> {
         let mut data: HashMap<String, String> = HashMap::new();
         let mut secrets: HashMap<String, String> = HashMap::new();
         let set = |data: &mut HashMap<String, String>, key: &str, value: &str| {
@@ -585,6 +955,12 @@ impl Editor {
             Kind::WireGuard | Kind::OpenVpn => return Err("not a form of its own".to_owned()),
         }
 
+        Ok((data, secrets))
+    }
+
+    /// The new profile as `AddConnection` takes it.
+    fn settings(&self) -> Result<RawSettings, String> {
+        let (data, secrets) = self.vpn_values()?;
         let owned = |value: Value<'_>| backend::owned(value).map_err(|why| why.to_string());
         let mut vpn = section([("service-type", Value::from(self.kind.service()))])
             .map_err(|why| why.to_string())?;
@@ -613,18 +989,30 @@ impl Editor {
 
     pub fn view(&self) -> Element<'_, Message> {
         let spacing = cosmic::theme::spacing();
+        let editing = self.target.is_some() || self.loading;
         let mut dialog = widget::dialog()
-            .title(fl!("vpn-add"))
+            .title(if editing {
+                fl!("vpn-plugin")
+            } else {
+                fl!("vpn-add")
+            })
             .icon(icon::from_name("network-vpn-symbolic").size(64))
             .secondary_action(widget::button::standard(fl!("cancel")).on_press(Message::Cancel));
 
+        if self.loading {
+            return dialog.into();
+        }
+
+        // An existing profile keeps its type.
         let kind_index = Kind::ALL.iter().position(|kind| *kind == self.kind);
+        let kind: Element<'_, Message> = if editing {
+            widget::text::body(self.kind.label()).into()
+        } else {
+            widget::dropdown(self.kinds.as_slice(), kind_index, Message::Kind).into()
+        };
         let mut content = widget::column::with_capacity(6)
             .spacing(spacing.space_s)
-            .push(widget::list_column().add(settings::item(
-                fl!("vpn-add", "type"),
-                widget::dropdown(self.kinds.as_slice(), kind_index, Message::Kind),
-            )));
+            .push(widget::list_column().add(settings::item(fl!("vpn-add", "type"), kind)));
 
         let mut primary = None;
         match self.kind {
@@ -663,7 +1051,12 @@ impl Editor {
             _ => {
                 content = self.form_view(content);
                 primary = Some(
-                    widget::button::suggested(fl!("vpn-add", "create")).on_press_maybe(
+                    widget::button::suggested(if editing {
+                        fl!("save")
+                    } else {
+                        fl!("vpn-add", "create")
+                    })
+                    .on_press_maybe(
                         (self.check().is_ok() && !self.busy).then_some(Message::Create),
                     ),
                 );
@@ -1025,6 +1418,93 @@ mod tests {
         assert_eq!(data["userkey-password-flags"], FLAG_NOT_REQUIRED);
         assert_eq!(data["password-flags"], FLAG_NOT_REQUIRED);
         assert_eq!(data["usercert"], "/c.pem");
+    }
+
+    fn target() -> Target {
+        Target {
+            uuid: Arc::from("u"),
+            path: OwnedObjectPath::try_from("/x").unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_profile_reads_back_into_the_same_form() {
+        for kind in [Kind::L2tp, Kind::Sstp, Kind::Ikev2] {
+            let mut form = editor(kind);
+            form.psk = SecureString::from("a".repeat(IKE_PSK_MIN));
+            form.advanced = true;
+            form.ike = "aes256-sha256-modp2048".into();
+            let (data, secrets) = form.vpn_values().unwrap();
+
+            let loaded = loaded(kind, target(), "Office".into(), &data, &secrets).unwrap();
+            let mut again = Editor::default();
+            again.fill_from(loaded);
+            assert_eq!(again.vpn_values().unwrap(), (data, secrets), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn what_the_form_cannot_show_is_left_to_the_plugin_dialog() {
+        let data = |pairs: &[(&str, &str)]| -> HashMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect()
+        };
+        let none = HashMap::new();
+        assert!(
+            loaded(
+                Kind::L2tp,
+                target(),
+                "x".into(),
+                &data(&[("gateway", "g")]),
+                &none
+            )
+            .is_none()
+        );
+        assert!(
+            loaded(
+                Kind::Sstp,
+                target(),
+                "x".into(),
+                &data(&[("connection-type", "tls")]),
+                &none
+            )
+            .is_none()
+        );
+        assert!(
+            loaded(
+                Kind::Ikev2,
+                target(),
+                "x".into(),
+                &data(&[("method", "agent")]),
+                &none
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn a_save_keeps_keys_the_form_does_not_write() {
+        let form = editor(Kind::L2tp);
+        let mut existing = RawSettings::new();
+        existing.insert(
+            "vpn".into(),
+            HashMap::from([(
+                "data".to_owned(),
+                backend::owned(Value::from(HashMap::from([
+                    ("mru".to_owned(), "1400".to_owned()),
+                    ("ipsec-ike".to_owned(), "old".to_owned()),
+                ])))
+                .unwrap(),
+            )]),
+        );
+        let (data, secrets) = form.vpn_values().unwrap();
+        let merged = merge(existing, Kind::L2tp, "Office", data, secrets).unwrap();
+        let data = super::tests::data(&merged);
+        assert_eq!(data["mru"], "1400");
+        assert!(!data.contains_key("ipsec-ike"));
+        assert_eq!(data["gateway"], "vpn.example.com");
     }
 
     #[test]
