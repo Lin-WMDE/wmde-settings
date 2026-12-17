@@ -167,13 +167,21 @@ pub fn update(
     };
 
     match message {
-        Message::Name(name) => form.name = name,
+        // A failure belongs to the attempt; any edit makes it stale.
+        Message::Name(name) => {
+            form.name = name;
+            form.error = None;
+        }
         Message::Security(index) => {
             if let Some(security) = Security::ALL.get(index) {
                 form.security = *security;
+                form.error = None;
             }
         }
-        Message::Password(password) => form.password = password,
+        Message::Password(password) => {
+            form.password = password;
+            form.error = None;
+        }
         Message::TogglePassword => form.password_hidden = !form.password_hidden,
 
         Message::Connect => {
