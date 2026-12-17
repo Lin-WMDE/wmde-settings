@@ -32,20 +32,30 @@ const FLAG_NOT_REQUIRED: &str = "4";
 /// strongswan refuses a shorter pre-shared key.
 const IKE_PSK_MIN: usize = 20;
 
+/// OpenConnect's `protocol` values the form offers: Cisco AnyConnect, GlobalProtect, Fortinet,
+/// Pulse.
+const OC_PROTOCOLS: [&str; 4] = ["anyconnect", "gp", "fortinet", "pulse"];
+
+/// `user.data` key of an OpenConnect profile: the user name the network applet signs in with.
+/// The plugin checks `vpn.data` against its own keys, so the name does not go there.
+const OC_USER_KEY: &str = "fun.wmde.openconnect-user";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     L2tp,
     Sstp,
     Ikev2,
+    OpenConnect,
     WireGuard,
     OpenVpn,
 }
 
 impl Kind {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::L2tp,
         Self::Sstp,
         Self::Ikev2,
+        Self::OpenConnect,
         Self::WireGuard,
         Self::OpenVpn,
     ];
@@ -56,6 +66,7 @@ impl Kind {
             Self::L2tp => Some("l2tp"),
             Self::Sstp => Some("sstp"),
             Self::Ikev2 => Some("strongswan"),
+            Self::OpenConnect => Some("openconnect"),
             Self::WireGuard | Self::OpenVpn => None,
         }
     }
@@ -65,6 +76,7 @@ impl Kind {
             Self::L2tp => "org.freedesktop.NetworkManager.l2tp",
             Self::Sstp => "org.freedesktop.NetworkManager.sstp",
             Self::Ikev2 => "org.freedesktop.NetworkManager.strongswan",
+            Self::OpenConnect => "org.freedesktop.NetworkManager.openconnect",
             Self::WireGuard | Self::OpenVpn => "",
         }
     }
@@ -75,6 +87,7 @@ impl Kind {
             Self::L2tp => Some("vpn-l2tp"),
             Self::Sstp => Some("vpn-sstp"),
             Self::Ikev2 => Some("vpn-ikev2"),
+            Self::OpenConnect => Some("vpn-openconnect"),
             Self::WireGuard | Self::OpenVpn => None,
         }
     }
@@ -84,6 +97,7 @@ impl Kind {
             Self::L2tp => fl!("vpn-add", "l2tp"),
             Self::Sstp => fl!("vpn-add", "sstp"),
             Self::Ikev2 => fl!("vpn-add", "ikev2"),
+            Self::OpenConnect => fl!("vpn-add", "openconnect"),
             Self::WireGuard => fl!("vpn-add", "wireguard"),
             Self::OpenVpn => fl!("vpn-add", "openvpn"),
         }
@@ -134,6 +148,7 @@ pub enum Message {
     KeepPassword(bool),
     IpsecAuth(usize),
     IkeAuth(usize),
+    OcProtocol(usize),
     PickFile(FileField),
     File(FileField, Option<PathBuf>),
     ClearFile(FileField),
@@ -182,6 +197,7 @@ pub struct Loaded {
     keep_password: bool,
     ipsec_auth: IpsecAuth,
     ike_auth: IkeAuth,
+    oc_protocol: usize,
     files: HashMap<FileField, PathBuf>,
     ignore_cert: bool,
     ike: String,
@@ -221,6 +237,8 @@ pub struct Editor {
     ipsec_choices: Vec<String>,
     ike_auth: IkeAuth,
     ike_choices: Vec<String>,
+    oc_protocol: usize,
+    oc_choices: Vec<String>,
     files: HashMap<FileField, PathBuf>,
     ignore_cert: bool,
     advanced: bool,
@@ -255,6 +273,13 @@ impl Default for Editor {
                 fl!("vpn-add", "eap"),
                 fl!("vpn-add", "certificate"),
                 fl!("vpn-add", "psk"),
+            ],
+            oc_protocol: 0,
+            oc_choices: vec![
+                fl!("vpn-add", "anyconnect"),
+                fl!("vpn-add", "globalprotect"),
+                fl!("vpn-add", "fortinet"),
+                fl!("vpn-add", "pulse"),
             ],
             files: HashMap::new(),
             ignore_cert: false,
@@ -298,6 +323,7 @@ pub fn update(
         Message::IkeAuth(index) => {
             form.ike_auth = [IkeAuth::Eap, IkeAuth::Certificate, IkeAuth::Psk][index.min(2)];
         }
+        Message::OcProtocol(index) => form.oc_protocol = index.min(OC_PROTOCOLS.len() - 1),
         Message::PickFile(field) => return pick_file(field),
         Message::File(field, Some(path)) => {
             form.files.insert(field, path);
@@ -394,8 +420,11 @@ pub fn update(
                 .vpn_values()
                 .map(|(data, secrets)| (data, form.secrets_known.then_some(secrets)));
             let name = form.name.trim().to_owned();
+            let user = form.user.trim().to_owned();
             return cosmic::task::future(async move {
-                Message::Created(update_profile(&nm, &target, edited, name, form_values).await)
+                Message::Created(
+                    update_profile(&nm, &target, edited, name, user, form_values).await,
+                )
             });
         }
         Message::Loaded(Ok(loaded)) => {
@@ -481,6 +510,7 @@ fn managed_keys(kind: Kind) -> &'static [&'static str] {
             "password-flags",
             "userkey-password-flags",
         ],
+        Kind::OpenConnect => &["gateway", "protocol", "authtype"],
         Kind::WireGuard | Kind::OpenVpn => &[],
     }
 }
@@ -527,6 +557,8 @@ async fn load(nm: &NetworkManager, uuid: &str) -> Result<Option<Loaded>, String>
         .and_then(|secrets| HashMap::try_from(secrets).ok())
         .unwrap_or_default();
 
+    let user_data = user_data_of(&raw);
+
     Ok(loaded(
         kind,
         Target {
@@ -536,6 +568,7 @@ async fn load(nm: &NetworkManager, uuid: &str) -> Result<Option<Loaded>, String>
         saved.id,
         &data,
         &secrets,
+        &user_data,
     )
     .map(|loaded| Loaded {
         secrets_known,
@@ -550,6 +583,7 @@ fn loaded(
     name: String,
     data: &HashMap<String, String>,
     secrets: &HashMap<String, String>,
+    user_data: &HashMap<String, String>,
 ) -> Option<Loaded> {
     let get = |key: &str| data.get(key).cloned().unwrap_or_default();
     let secret = |key: &str| SecureString::from(secrets.get(key).cloned().unwrap_or_default());
@@ -575,6 +609,7 @@ fn loaded(
             .is_none_or(|flags| flags != FLAG_ASKED),
         ipsec_auth: IpsecAuth::Psk,
         ike_auth: IkeAuth::Eap,
+        oc_protocol: 0,
         files: HashMap::new(),
         ignore_cert: false,
         ike: String::new(),
@@ -637,11 +672,33 @@ fn loaded(
                 form.esp = get("esp");
             }
         }
+        // Only password sign-in on the four protocols the form offers.
+        Kind::OpenConnect => {
+            if data.get("authtype").is_some_and(|kind| kind != "password") {
+                return None;
+            }
+            form.server = get("gateway");
+            form.user = user_data.get(OC_USER_KEY).cloned().unwrap_or_default();
+            form.oc_protocol = match data.get("protocol").map(String::as_str) {
+                None => 0,
+                Some(protocol) => OC_PROTOCOLS.iter().position(|p| *p == protocol)?,
+            };
+        }
         Kind::WireGuard | Kind::OpenVpn => return None,
     }
 
     form.files = files;
     Some(form)
+}
+
+/// The `user.data` pairs of a profile.
+fn user_data_of(settings: &RawSettings) -> HashMap<String, String> {
+    settings
+        .get("user")
+        .and_then(|user| user.get("data"))
+        .and_then(|data| data.try_clone().ok())
+        .and_then(|data| HashMap::try_from(data).ok())
+        .unwrap_or_default()
 }
 
 /// Writes the form over the profile as it is now.
@@ -650,6 +707,7 @@ async fn update_profile(
     target: &Target,
     kind: Kind,
     name: String,
+    user: String,
     values: Result<SavedValues, String>,
 ) -> Result<(), String> {
     let (new_data, secrets) = values?;
@@ -657,7 +715,7 @@ async fn update_profile(
         .get_saved_connection_raw(&target.uuid)
         .await
         .map_err(|why| why.to_string())?;
-    let settings = merge(existing, kind, &name, new_data, secrets)?;
+    let settings = merge(existing, kind, &name, &user, new_data, secrets)?;
 
     let proxy = zbus::Proxy::new(
         nm.dbus_connection(),
@@ -681,6 +739,7 @@ fn merge(
     mut existing: RawSettings,
     kind: Kind,
     name: &str,
+    user: &str,
     new_data: HashMap<String, String>,
     secrets: Option<HashMap<String, String>>,
 ) -> Result<RawSettings, String> {
@@ -707,6 +766,20 @@ fn merge(
         vpn.insert("secrets".into(), owned(Value::from(secrets))?);
     }
 
+    // The OpenConnect user name; other `user.data` keys - the applet's, profiles' - stay.
+    if kind == Kind::OpenConnect {
+        let mut user_data = user_data_of(&existing);
+        if user.is_empty() {
+            user_data.remove(OC_USER_KEY);
+        } else {
+            user_data.insert(OC_USER_KEY.to_owned(), user.to_owned());
+        }
+        existing
+            .entry("user".to_owned())
+            .or_default()
+            .insert("data".into(), owned(Value::from(user_data))?);
+    }
+
     Ok(existing)
 }
 
@@ -724,6 +797,7 @@ impl Editor {
         self.keep_password = loaded.keep_password;
         self.ipsec_auth = loaded.ipsec_auth;
         self.ike_auth = loaded.ike_auth;
+        self.oc_protocol = loaded.oc_protocol;
         self.files = loaded.files;
         self.ignore_cert = loaded.ignore_cert;
         self.ike = loaded.ike;
@@ -803,7 +877,7 @@ impl Editor {
                     }
                 }
             },
-            Kind::WireGuard | Kind::OpenVpn => Ok(()),
+            Kind::OpenConnect | Kind::WireGuard | Kind::OpenVpn => Ok(()),
         }
     }
 
@@ -966,6 +1040,13 @@ impl Editor {
                 }
             }
 
+            // The secrets (cookie, gateway, certificate hash) come only from signing in.
+            Kind::OpenConnect => {
+                set(&mut data, "gateway", server);
+                set(&mut data, "protocol", OC_PROTOCOLS[self.oc_protocol]);
+                set(&mut data, "authtype", "password");
+            }
+
             Kind::WireGuard | Kind::OpenVpn => return Err("not a form of its own".to_owned()),
         }
 
@@ -984,7 +1065,15 @@ impl Editor {
         }
 
         let auto = || section([("method", Value::from("auto"))]).map_err(|why| why.to_string());
-        Ok(RawSettings::from([
+        let mut settings = RawSettings::new();
+        if self.kind == Kind::OpenConnect && !self.user.trim().is_empty() {
+            let data = HashMap::from([(OC_USER_KEY.to_owned(), self.user.trim().to_owned())]);
+            settings.insert(
+                "user".to_owned(),
+                section([("data", Value::from(data))]).map_err(|why| why.to_string())?,
+            );
+        }
+        settings.extend([
             (
                 "connection".to_owned(),
                 section([
@@ -998,7 +1087,8 @@ impl Editor {
             ("vpn".to_owned(), vpn),
             ("ipv4".to_owned(), auto()?),
             ("ipv6".to_owned(), auto()?),
-        ]))
+        ]);
+        Ok(settings)
     }
 
     pub fn view(&self) -> Element<'_, Message> {
@@ -1230,6 +1320,23 @@ impl Editor {
                     .push(self.advanced_view(false));
             }
 
+            Kind::OpenConnect => {
+                content = content
+                    .push(
+                        widget::list_column()
+                            .add(settings::item(
+                                fl!("vpn-add", "protocol"),
+                                widget::dropdown(
+                                    self.oc_choices.as_slice(),
+                                    Some(self.oc_protocol),
+                                    Message::OcProtocol,
+                                ),
+                            ))
+                            .add(text(fl!("vpn-add", "user"), &self.user, "", Message::User)),
+                    )
+                    .push(widget::text::caption(fl!("vpn-add", "openconnect-note")));
+            }
+
             Kind::WireGuard | Kind::OpenVpn => (),
         }
 
@@ -1457,7 +1564,15 @@ mod tests {
             form.ike = "aes256-sha256-modp2048".into();
             let (data, secrets) = form.vpn_values().unwrap();
 
-            let loaded = loaded(kind, target(), "Office".into(), &data, &secrets).unwrap();
+            let loaded = loaded(
+                kind,
+                target(),
+                "Office".into(),
+                &data,
+                &secrets,
+                &HashMap::new(),
+            )
+            .unwrap();
             let mut again = Editor::default();
             again.fill_from(loaded);
             assert_eq!(again.vpn_values().unwrap(), (data, secrets), "{kind:?}");
@@ -1479,6 +1594,7 @@ mod tests {
                 target(),
                 "x".into(),
                 &data(&[("gateway", "g")]),
+                &none,
                 &none
             )
             .is_none()
@@ -1489,6 +1605,7 @@ mod tests {
                 target(),
                 "x".into(),
                 &data(&[("connection-type", "tls")]),
+                &none,
                 &none
             )
             .is_none()
@@ -1499,6 +1616,7 @@ mod tests {
                 target(),
                 "x".into(),
                 &data(&[("method", "agent")]),
+                &none,
                 &none
             )
             .is_none()
@@ -1521,11 +1639,67 @@ mod tests {
             )]),
         );
         let (data, secrets) = form.vpn_values().unwrap();
-        let merged = merge(existing, Kind::L2tp, "Office", data, Some(secrets)).unwrap();
+        let merged = merge(existing, Kind::L2tp, "Office", "", data, Some(secrets)).unwrap();
         let data = super::tests::data(&merged);
         assert_eq!(data["mru"], "1400");
         assert!(!data.contains_key("ipsec-ike"));
         assert_eq!(data["gateway"], "vpn.example.com");
+    }
+
+    #[test]
+    fn openconnect_keeps_its_user_outside_vpn_data() {
+        let mut form = editor(Kind::OpenConnect);
+        form.oc_protocol = 1;
+        let settings = form.settings().unwrap();
+        let data = data(&settings);
+        assert_eq!(data["protocol"], "gp");
+        assert_eq!(data["gateway"], "vpn.example.com");
+        assert_eq!(data["authtype"], "password");
+        assert!(!data.contains_key("user"));
+        assert!(secrets(&settings).is_empty());
+        let user = user_data_of(&settings);
+        assert_eq!(user[OC_USER_KEY], "anna");
+
+        let (vpn_data, vpn_secrets) = form.vpn_values().unwrap();
+        let loaded = loaded(
+            Kind::OpenConnect,
+            target(),
+            "Office".into(),
+            &vpn_data,
+            &vpn_secrets,
+            &user,
+        )
+        .unwrap();
+        let mut again = Editor::default();
+        again.fill_from(loaded);
+        assert_eq!(again.user, "anna");
+        assert_eq!(again.oc_protocol, 1);
+
+        // A pin the applet keeps in user.data survives an edit.
+        let mut existing = settings.clone();
+        existing.get_mut("user").unwrap().insert(
+            "data".into(),
+            backend::owned(Value::from(HashMap::from([
+                (OC_USER_KEY.to_owned(), "anna".to_owned()),
+                (
+                    "fun.wmde.openconnect-servercert".to_owned(),
+                    "pin-sha256:x".to_owned(),
+                ),
+            ])))
+            .unwrap(),
+        );
+        let merged = merge(
+            existing,
+            Kind::OpenConnect,
+            "Office",
+            "boris",
+            vpn_data,
+            None,
+        )
+        .unwrap();
+        let user = user_data_of(&merged);
+        assert_eq!(user[OC_USER_KEY], "boris");
+        assert_eq!(user["fun.wmde.openconnect-servercert"], "pin-sha256:x");
     }
 
     #[test]
