@@ -289,12 +289,16 @@ impl page::Page<crate::pages::Message> for Page {
         Some(vec![sections.insert(printers_section())])
     }
 
-    fn header_view(&self) -> Option<Element<'_, crate::pages::Message>> {
-        widget::button::standard(fl!("printers", "add"))
-            .on_press_maybe((self.installed && !self.busy).then_some(Message::Add))
-            .apply(widget::container)
-            .width(Length::Fill)
-            .align_x(Alignment::End)
+    // WMDE: a top-level page gets no `header_view`, so the title and its button go together
+    // in a header of the page's own.
+    fn header(&self) -> Option<Element<'_, crate::pages::Message>> {
+        widget::row::with_capacity(2)
+            .push(widget::text::title3(fl!("printers")).width(Length::Fill))
+            .push(
+                widget::button::standard(fl!("printers", "add"))
+                    .on_press_maybe((self.installed && !self.busy).then_some(Message::Add)),
+            )
+            .align_y(Alignment::Center)
             .apply(Element::from)
             .map(crate::pages::Message::Printers)
             .apply(Some)
