@@ -68,7 +68,12 @@ pub fn job_state(job: &Job) -> String {
 
 /// A `media` keyword: the common sizes by their names, others as CUPS names them.
 pub fn media(keyword: &str) -> String {
-    let name = match keyword.split('.').next().unwrap_or(keyword) {
+    // A CUPS suffix such as `.Borderless` starts with a capital; the sizes carry dots of their own.
+    let base = keyword
+        .rsplit_once('.')
+        .filter(|(_, suffix)| suffix.starts_with(|c: char| c.is_ascii_uppercase()))
+        .map_or(keyword, |(base, _)| base);
+    let name = match base {
         "iso_a3_297x420mm" => "A3",
         "iso_a4_210x297mm" => "A4",
         "iso_a5_148x210mm" => "A5",
@@ -84,7 +89,7 @@ pub fn media(keyword: &str) -> String {
         "na_5x7_5x7in" => return fl!("printers-media", "photo-13x18"),
         _ => {
             // class_name_size: the name and the size say most.
-            let mut parts = keyword.splitn(3, '_');
+            let mut parts = base.splitn(3, '_');
             return match (parts.next(), parts.next(), parts.next()) {
                 (Some(_), Some(name), Some(size)) => format!("{name} ({size})"),
                 _ => keyword.to_owned(),
@@ -130,6 +135,8 @@ mod tests {
     fn media_names() {
         assert_eq!(media("iso_a4_210x297mm"), "A4");
         assert_eq!(media("iso_a4_210x297mm.Borderless"), "A4");
+        assert_eq!(media("na_letter_8.5x11in"), "Letter");
+        assert_eq!(media("na_number-10_4.125x9.5in"), "number-10 (4.125x9.5in)");
         assert_eq!(media("om_photo-l_89x127mm"), "photo-l (89x127mm)");
         assert_eq!(media("custom"), "custom");
     }
