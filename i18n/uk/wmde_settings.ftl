@@ -1448,7 +1448,6 @@ printers-add = Додати принтер
     .printer = Принтер
     .manual = Ввести адресу
     .network = мережа
-    .usb = USB
     .uri = Адреса принтера
     .uri-note = Наприклад ipp://192.168.1.20/ipp/print, socket://192.168.1.20 або lpd://192.168.1.20/queue.
     .next = Далі

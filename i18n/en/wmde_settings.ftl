@@ -1606,7 +1606,6 @@ printers-add = Add printer
     .printer = Printer
     .manual = Enter an address
     .network = network
-    .usb = USB
     .uri = Printer address
     .uri-note = For example ipp://192.168.1.20/ipp/print, socket://192.168.1.20 or lpd://192.168.1.20/queue.
     .next = Next

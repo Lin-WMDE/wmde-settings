@@ -1284,13 +1284,19 @@ fn picks(options: &Options) -> Vec<Pick> {
         .collect()
 }
 
+/// A found device: its name and how it is reached, since one network printer comes once for
+/// every way it offers.
 fn device_choice(device: &Device) -> String {
-    let kind = match device.class.as_str() {
-        "network" => fl!("printers-add", "network"),
-        "direct" if device.uri.starts_with("usb:") => fl!("printers-add", "usb"),
-        _ => return device.title().to_owned(),
-    };
-    format!("{} ({kind})", device.title())
+    match device.class.as_str() {
+        "network" => format!(
+            "{} ({}, {})",
+            device.title(),
+            fl!("printers-add", "network"),
+            device.protocol()
+        ),
+        "direct" => format!("{} ({})", device.title(), device.protocol()),
+        _ => device.title().to_owned(),
+    }
 }
 
 /// Reads the printers again whenever cupsd announces a change; holds the subscription that

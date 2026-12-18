@@ -133,6 +133,45 @@ impl Device {
                 && (uri.contains("._ipp._tcp") || uri.contains("._ipps._tcp")))
     }
 
+    /// How the computer reaches the device, to tell apart the entries one printer gets for
+    /// each way it offers: `IPP`, `IPPS`, `LPD`, `AppSocket`, `USB`, else the scheme. A device
+    /// found without mDNS adds its host.
+    pub fn protocol(&self) -> String {
+        let scheme = self.uri.split(':').next().unwrap_or_default();
+        let rest = self.uri.split_once("://").map_or("", |(_, rest)| rest);
+        if scheme == "dnssd" {
+            let service = [
+                ("._ipps._tcp", "IPPS"),
+                ("._ipp._tcp", "IPP"),
+                ("._printer._tcp", "LPD"),
+                ("._pdl-datastream._tcp", "AppSocket"),
+            ]
+            .iter()
+            .find(|(service, _)| rest.contains(service))
+            .map_or("mDNS", |(_, name)| name);
+            return service.to_owned();
+        }
+
+        let name = match scheme {
+            "ipp" | "http" => "IPP".to_owned(),
+            "ipps" | "https" => "IPPS".to_owned(),
+            "lpd" => "LPD".to_owned(),
+            "socket" => "AppSocket".to_owned(),
+            other => other.to_ascii_uppercase(),
+        };
+        let host = rest.split(['/', '?']).next().unwrap_or_default();
+        // A name ending in .local came over mDNS and says nothing more.
+        let host = host
+            .rsplit_once(':')
+            .filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit()))
+            .map_or(host, |(host, _)| host);
+        if host.is_empty() || host.ends_with(".local") || scheme == "usb" {
+            name
+        } else {
+            format!("{name} {host}")
+        }
+    }
+
     /// The device as one line of the helper's output: tab-separated fields.
     pub fn to_line(&self) -> String {
         [
@@ -295,8 +334,31 @@ Device: uri = usb://HP/LaserJet%201020?serial=FN0
         assert_eq!(devices[1].class, "direct");
         assert!(!devices[1].driverless());
 
+        assert_eq!(devices[0].protocol(), "IPP");
+        assert_eq!(devices[1].protocol(), "USB");
+
         let line = devices[1].to_line();
         assert_eq!(Device::from_line(&line), Some(devices[1].clone()));
+    }
+
+    #[test]
+    fn each_way_to_one_printer_reads_apart() {
+        let protocol = |uri: &str| {
+            Device {
+                uri: uri.to_owned(),
+                ..Device::default()
+            }
+            .protocol()
+        };
+        assert_eq!(protocol("dnssd://EPSON._printer._tcp.local/"), "LPD");
+        assert_eq!(protocol("dnssd://EPSON._ipps._tcp.local/?uuid=1"), "IPPS");
+        assert_eq!(protocol("ipps://EPSON%20L6260._ipps._tcp.local/"), "IPPS");
+        assert_eq!(
+            protocol("lpd://172.17.6.74:515/PASSTHRU"),
+            "LPD 172.17.6.74"
+        );
+        assert_eq!(protocol("socket://10.0.0.2:9100"), "AppSocket 10.0.0.2");
+        assert_eq!(protocol("cups-pdf:/"), "CUPS-PDF");
     }
 
     #[test]
