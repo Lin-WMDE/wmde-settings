@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+
+<!--
+  WMDE: the root helper for printers. It runs lpadmin, lpinfo, cupsenable, cupsdisable,
+  cupsaccept and cancel with arguments it checks, and nothing else. pkexec picks this action
+  by the helper's path. auth_admin_keep: one password covers the next few minutes; the
+  rules file lets local active wheel users through without one, as CUPS itself does.
+-->
+<policyconfig>
+  <vendor>WMDE</vendor>
+  <vendor_url>https://wmde.fun</vendor_url>
+
+  <action id="fun.wmde.Settings.Printers">
+    <description>Manage printers</description>
+    <description xml:lang="uk">Керування принтерами</description>
+    <message>Authentication is required to manage printers</message>
+    <message xml:lang="uk">Щоб керувати принтерами, потрібна автентифікація</message>
+    <icon_name>printer</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/wmde/wmde-print-helper</annotate>
+  </action>
+
+</policyconfig>

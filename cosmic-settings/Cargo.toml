@@ -99,6 +99,8 @@ url = "2.5.9"
 uuid = { version = "1.29", features = ["v4"], optional = true }
 # WMDE: QEMU's bridge ACL, read for the bridges page; its root helper is built on its own.
 wmde-bridge-acl = { path = "../pages/bridge-acl", optional = true }
+# WMDE: IPP to the local cupsd for the printers page.
+wmde-printing = { path = "../pages/printing", optional = true }
 # WMDE: WireGuard keys made in Settings, without wireguard-tools.
 x25519-dalek = { version = "2.0", features = ["static_secrets"], optional = true }
 base64 = { version = "0.22", optional = true }
@@ -157,6 +159,7 @@ linux = [
     "page-legacy-applications",
     "page-networking",
     "page-power",
+    "page-printers",
     "page-region",
     "page-sound",
     "page-users",
@@ -206,6 +209,8 @@ page-networking = [
     "dep:zbus",
 ]
 page-power = ["dep:upower-zbus", "dep:zbus"]
+# WMDE: CUPS printers; its root helper is built on its own.
+page-printers = ["dep:wmde-printing", "dep:zbus"]
 page-region = [
     "gettext",
     "dep:locales-rs",

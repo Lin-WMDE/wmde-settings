@@ -24,6 +24,10 @@ policy-packages-dst := polkit-actions-dst / appid + '.Packages.policy'
 net-helper := 'wmde-net-helper'
 net-helper-dst := usrdir / 'lib' / 'wmde' / net-helper
 policy-network-dst := polkit-actions-dst / appid + '.Network.policy'
+# WMDE: the root helper for printers, run by pkexec like the other two.
+print-helper := 'wmde-print-helper'
+print-helper-dst := usrdir / 'lib' / 'wmde' / print-helper
+policy-printers-dst := polkit-actions-dst / appid + '.Printers.policy'
 
 import 'cargo.just'
 
@@ -38,9 +42,11 @@ install:
     install -Dm0644 {{'resources' / 'polkit-1' / 'actions' / appid + '.Users.policy'}} {{policy-users-dst}}
     install -Dm0644 {{'resources' / 'polkit-1' / 'actions' / appid + '.Packages.policy'}} {{policy-packages-dst}}
     install -Dm0644 {{'resources' / 'polkit-1' / 'actions' / appid + '.Network.policy'}} {{policy-network-dst}}
+    install -Dm0644 {{'resources' / 'polkit-1' / 'actions' / appid + '.Printers.policy'}} {{policy-printers-dst}}
     install -Dm0755 {{cargo-target-dir / 'release' / name}} {{bin-dst}}
     install -Dm0755 {{cargo-target-dir / 'release' / helper}} {{helper-dst}}
     install -Dm0755 {{cargo-target-dir / 'release' / net-helper}} {{net-helper-dst}}
+    install -Dm0755 {{cargo-target-dir / 'release' / print-helper}} {{print-helper-dst}}
     cd target/xdgen && find * -type f -exec install -Dm0644 '{}' '{{appdir}}/{}' \;
     cd resources/default_schema && find * -type f -exec install -Dm0644 '{}' '{{default-schema-target}}/{}' \;
     cd resources/icons && find * -type f -exec install -Dm0644 '{}' '{{iconsdir}}/{}' \;
@@ -50,6 +56,7 @@ uninstall:
     rm {{bin-dst}} {{metainfo-dst}} {{polkit-rules-dst}} {{policy-users-dst}}
     rm {{helper-dst}} {{policy-packages-dst}}
     rm {{net-helper-dst}} {{policy-network-dst}}
+    rm {{print-helper-dst}} {{policy-printers-dst}}
     cd target/xdgen && find * -type f -exec rm '{{appdir}}/{}' \;
     cd resources/default_schema && find * -type f -exec rm '{{default-schema-target}}/{}' \;
     cd resources/icons && find * -type f -exec rm '{{iconsdir}}/{}' \;
@@ -58,6 +65,7 @@ uninstall:
 build-helper *args:
     cargo build --release -p wmde-optional-components --bin {{helper}} {{args}}
     cargo build --release -p wmde-bridge-acl --bin {{net-helper}} {{args}}
+    cargo build --release -p wmde-printing --bin {{print-helper}} {{args}}
 
 heaptrack *args:
     #!/usr/bin/env bash
@@ -87,6 +95,7 @@ check-features:
             "page-legacy-applications" \
             "page-networking" \
             "page-power" \
+            "page-printers" \
             "page-region" \
             "page-sound" \
             "page-users" \

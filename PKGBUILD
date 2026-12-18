@@ -3,7 +3,7 @@
 #
 # Builds our fork Lin-WMDE/wmde-settings (branch wmde). WMDE settings app:
 # installs /usr/bin/wmde-settings, /usr/lib/wmde/wmde-pkg-helper, /usr/lib/wmde/wmde-net-helper,
-# the fun.wmde.Settings desktop/metainfo/polkit
+# /usr/lib/wmde/wmde-print-helper, the fun.wmde.Settings desktop/metainfo/polkit
 # surfaces, per-page .desktop entries, appid icons, wmde-illustration-* status
 # icons, and the fun.wmde.* default-schema tree under /usr/share/wmde/. It ships
 # alongside cosmic-settings with no shared paths, so nothing here relates to cosmic-*.
@@ -40,6 +40,9 @@ conflicts=('wmde-sysinfo')
 # Bridges (Network > Bridges and VLAN): pkexec starts /usr/lib/wmde/wmde-net-helper, which
 # adds or removes one "allow NAME" line in QEMU's /etc/qemu/bridge.conf; qemu itself stays
 # optional, the toggle shows only where qemu-bridge-helper is installed.
+# Printers (Devices > Printers): IPP to cupsd's local socket for reading, pkexec starts
+# /usr/lib/wmde/wmde-print-helper for lpadmin and friends. CUPS stays optional: it comes with
+# the printing optional component, and without it the page points there.
 depends=('glibc' 'gcc-libs' 'wayland' 'libxkbcommon' 'libinput' 'udev'
          'pipewire' 'libpulse' 'fontconfig' 'expat' 'dav1d' 'hwdata'
          'hicolor-icon-theme' 'pacman-contrib' 'fakeroot' 'polkit' 'systemd' 'sudo')

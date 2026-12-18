@@ -21,6 +21,9 @@ pub mod input;
 pub mod networking;
 #[cfg(feature = "page-power")]
 pub mod power;
+/// WMDE: CUPS printers.
+#[cfg(feature = "page-printers")]
+pub mod printers;
 #[cfg(feature = "page-sound")]
 pub mod sound;
 pub mod system;
@@ -56,6 +59,8 @@ pub enum Message {
     Applications(applications::Message),
     #[cfg(feature = "page-bluetooth")]
     Bluetooth(bluetooth::Message),
+    #[cfg(feature = "page-printers")]
+    Printers(printers::Message),
     #[cfg(feature = "page-input")]
     CustomShortcuts(input::keyboard::shortcuts::custom::Message),
     #[cfg(feature = "page-date")]

@@ -8728,6 +8728,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wmde-printing"
+version = "0.1.0"
+
+[[package]]
 name = "wmde-settings"
 version = "1.12.1"
 dependencies = [
@@ -8815,6 +8819,7 @@ dependencies = [
  "wmde-bridge-acl",
  "wmde-hardware",
  "wmde-optional-components",
+ "wmde-printing",
  "x25519-dalek",
  "xdgen",
  "xkb-data",

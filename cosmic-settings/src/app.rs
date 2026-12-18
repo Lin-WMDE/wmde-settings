@@ -16,6 +16,8 @@ use crate::pages::input;
 use crate::pages::networking;
 #[cfg(feature = "page-power")]
 use crate::pages::power;
+#[cfg(feature = "page-printers")]
+use crate::pages::printers;
 #[cfg(feature = "page-sound")]
 use crate::pages::sound;
 use crate::pages::{self, applications, system, time};
@@ -244,6 +246,8 @@ impl cosmic::Application for SettingsApp {
         app.insert_page::<networking::Page>();
         #[cfg(feature = "page-bluetooth")]
         app.insert_page::<bluetooth::Page>();
+        #[cfg(feature = "page-printers")]
+        app.insert_page::<printers::Page>();
         #[cfg(feature = "page-display")]
         app.insert_page::<display::Page>();
         #[cfg(feature = "page-sound")]
@@ -283,6 +287,18 @@ impl cosmic::Application for SettingsApp {
         panel::register_all(&mut app.pages);
 
         pages::components::register_all(&mut app.pages, components_id);
+
+        // WMDE: the printers page sends the user to the optional components when CUPS is
+        // missing, and printing is installed there.
+        #[cfg(feature = "page-printers")]
+        {
+            let components = app
+                .pages
+                .page_id::<applications::optional_components::Page>();
+            if let Some(page) = app.pages.page_mut::<printers::Page>() {
+                page.components = components;
+            }
+        }
 
         // WMDE: the settings pages of the applets themselves are registered per panel, by
         // `panel::register_all` above. This only reports a schema that matches nothing.
@@ -685,6 +701,13 @@ impl cosmic::Application for SettingsApp {
 
                 crate::pages::Message::Applications(message) => {
                     page::update!(self.pages, message, applications::Page);
+                }
+
+                #[cfg(feature = "page-printers")]
+                crate::pages::Message::Printers(message) => {
+                    if let Some(page) = self.pages.page_mut::<printers::Page>() {
+                        return page.update(message).map(Into::into);
+                    }
                 }
 
                 #[cfg(feature = "page-bluetooth")]
@@ -1566,6 +1589,7 @@ impl NavGroup {
             "about" | "hardware" => Self::Overview,
             "network-and-wireless"
             | "bluetooth"
+            | "printers"
             | "display"
             | "sound"
             | "input-devices"
@@ -1597,6 +1621,7 @@ fn nav_icon(page_id: &str, symbolic: &str) -> icon::Handle {
         "hardware" => "hwinfo",
         "network-and-wireless" => "preferences-system-network",
         "bluetooth" => "preferences-system-bluetooth",
+        "printers" => "printer",
         // Qogir's display icon is dark art that disappears on a dark list.
         "display" => "computer",
         "sound" => "preferences-desktop-sound",
