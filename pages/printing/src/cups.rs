@@ -17,7 +17,8 @@ use crate::ipp::{self, Attribute, Group, Message, Value, tag};
 /// cupsd's local socket; it exists only while CUPS is installed and its socket unit enabled.
 pub const SOCKET: &str = "/run/cups/cups.sock";
 
-/// The page CUPS prints for a test, through its banner filter.
+/// The page CUPS prints for a test. cupsd types it itself: a queue that takes the banner only
+/// through its filters refuses the type named outright.
 pub const TEST_PAGE: &str = "/usr/share/cups/data/testprint";
 
 /// Getting the PPD list from every driver can take a while.
@@ -402,7 +403,7 @@ impl Client {
                 tag::OPERATION,
                 tag::MIME_TYPE,
                 "document-format",
-                texts(&["application/vnd.cups-banner"]),
+                texts(&["application/octet-stream"]),
             );
         request.data = data;
         let response = self.send(&format!("/printers/{}", path_segment(printer)), &request)?;

@@ -159,16 +159,33 @@ impl Device {
             "socket" => "AppSocket".to_owned(),
             other => other.to_ascii_uppercase(),
         };
-        let host = rest.split(['/', '?']).next().unwrap_or_default();
+        let host = self.host();
         // A name ending in .local came over mDNS and says nothing more.
-        let host = host
-            .rsplit_once(':')
-            .filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit()))
-            .map_or(host, |(host, _)| host);
         if host.is_empty() || host.ends_with(".local") || scheme == "usb" {
             name
         } else {
             format!("{name} {host}")
+        }
+    }
+
+    /// The host of the device's address, without the port.
+    pub fn host(&self) -> &str {
+        let rest = self.uri.split_once("://").map_or("", |(_, rest)| rest);
+        let host = rest.split(['/', '?']).next().unwrap_or_default();
+        host.rsplit_once(':')
+            .filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit()))
+            .map_or(host, |(host, _)| host)
+    }
+
+    /// A queue name for the device: its model, else its name, else the host of its address.
+    pub fn queue_name(&self) -> String {
+        let model = self.make_and_model.trim();
+        if !model.is_empty() && model != "Unknown" {
+            suggested_name(model)
+        } else if !self.info.trim().is_empty() {
+            suggested_name(&self.info)
+        } else {
+            suggested_name(self.host())
         }
     }
 
@@ -359,6 +376,23 @@ Device: uri = usb://HP/LaserJet%201020?serial=FN0
         );
         assert_eq!(protocol("socket://10.0.0.2:9100"), "AppSocket 10.0.0.2");
         assert_eq!(protocol("cups-pdf:/"), "CUPS-PDF");
+    }
+
+    #[test]
+    fn a_queue_is_named_after_the_model_or_the_host() {
+        let found = Device {
+            uri: "ipps://WMDE%20Test._ipps._tcp.local/".into(),
+            info: "WMDE Test Printer (driverless)".into(),
+            make_and_model: "WMDE Test Printer".into(),
+            ..Device::default()
+        };
+        assert_eq!(found.queue_name(), "WMDE_Test_Printer");
+
+        let typed = Device {
+            uri: "ipp://192.168.1.20:631/ipp/print".into(),
+            ..Device::default()
+        };
+        assert_eq!(typed.queue_name(), "192.168.1.20");
     }
 
     #[test]

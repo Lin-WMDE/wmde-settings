@@ -649,21 +649,16 @@ impl Page {
                 let Some(uri) = form.uri() else {
                     return Task::none();
                 };
-                let title = form
+                let device = form
                     .device()
                     .filter(|_| !form.manual_chosen())
-                    .map_or_else(|| uri.clone(), |device| device.title().to_owned());
-                form.name = admin::suggested_name(&title);
-                form.driverless = form.device().filter(|_| !form.manual_chosen()).map_or_else(
-                    || {
-                        Device {
-                            uri: uri.clone(),
-                            ..Device::default()
-                        }
-                        .driverless()
-                    },
-                    Device::driverless,
-                );
+                    .cloned()
+                    .unwrap_or_else(|| Device {
+                        uri: uri.clone(),
+                        ..Device::default()
+                    });
+                form.name = device.queue_name();
+                form.driverless = device.driverless();
                 form.everywhere = form.driverless;
                 form.search = form
                     .device()
@@ -741,9 +736,7 @@ impl Page {
                 self.busy = false;
                 match result {
                     Ok(notice) => {
-                        if notice.is_some() {
-                            self.notice = notice;
-                        }
+                        self.notice = notice;
                         // The queue stays open over its own changes.
                         if !matches!(self.dialog, Some(Dialog::Jobs { .. })) {
                             self.dialog = None;
@@ -755,7 +748,11 @@ impl Page {
                         self.error = Some(fl!("printers-error", "denied"));
                     }
                     Err(Failure::Failed) => {
-                        self.error = Some(fl!("printers-error", "action"));
+                        self.error = Some(if matches!(self.dialog, Some(Dialog::Add(_))) {
+                            fl!("printers-error", "add")
+                        } else {
+                            fl!("printers-error", "action")
+                        });
                     }
                 }
                 return load();

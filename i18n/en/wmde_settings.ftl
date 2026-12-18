@@ -1622,6 +1622,7 @@ printers-add = Add printer
 printers-error =
     .load = Failed to read the printers.
     .action = Failed to change the printer.
+    .add = Failed to add the printer. Check that it is on and reachable on the network.
     .denied = Not allowed to change printers.
     .devices = Failed to look for printers.
     .drivers = Failed to read the driver list.
