@@ -385,7 +385,7 @@ impl cosmic::Application for SettingsApp {
 
         let list = column::with_children(rows)
             .spacing(spacing.space_xxxs)
-            .padding([spacing.space_xxxs, spacing.space_xxs])
+            .padding(wmde_sidebar::column_padding())
             .apply(scrollable)
             .class(cosmic::style::iced::Scrollable::Minimal)
             .height(Length::Fill);
