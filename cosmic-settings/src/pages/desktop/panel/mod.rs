@@ -456,12 +456,8 @@ pub fn update(
 
             let names: Vec<String> = entries().into_iter().filter(|n| *n != name).collect();
             write_entries(&names);
+            // The window leaves the dropped pages in `SettingsApp::update_panels`.
             sync(binder, &names);
-
-            // The page the user was standing on is gone; the list is where they came from.
-            if let Some(list) = binder.page_id::<Page>() {
-                return cosmic::task::message(crate::app::Message::Page(list));
-            }
         }
 
         Message::RestoreDefaults => {

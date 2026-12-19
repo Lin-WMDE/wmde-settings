@@ -918,7 +918,7 @@ impl cosmic::Application for SettingsApp {
 
                 #[cfg(feature = "wayland")]
                 crate::pages::Message::Panels(message) => {
-                    return panel::update(&mut self.pages, message).map(Into::into);
+                    return self.update_panels(message);
                 }
 
                 // Routed by the entity the message carries, not by type: there is one of
@@ -1010,8 +1010,7 @@ impl cosmic::Application for SettingsApp {
 
             #[cfg(feature = "wayland")]
             Message::PanelEntries(entries) => {
-                return panel::update(&mut self.pages, panel::Message::Entries(entries))
-                    .map(Into::into);
+                return self.update_panels(panel::Message::Entries(entries));
             }
 
             #[cfg(feature = "cosmic-comp-config")]
@@ -1229,6 +1228,41 @@ impl cosmic::Application for SettingsApp {
 }
 
 impl SettingsApp {
+    /// WMDE: the pages of a panel are registered and dropped at runtime, by this window or
+    /// by a change to the panel list made anywhere else. `view` and `subscription` index the
+    /// page model by `active_page` right after this update returns, so a dropped page must
+    /// not stay active: the window moves to the nearest ancestor that is still there, else
+    /// to the panel list.
+    #[cfg(feature = "wayland")]
+    fn update_panels(&mut self, message: panel::Message) -> Task<crate::Message> {
+        let mut ancestors = Vec::new();
+        let mut parent = self
+            .pages
+            .info
+            .get(self.active_page)
+            .and_then(|info| info.parent);
+        while let Some(entity) = parent {
+            ancestors.push(entity);
+            parent = self.pages.info.get(entity).and_then(|info| info.parent);
+        }
+
+        let task = panel::update(&mut self.pages, message).map(Into::into);
+
+        if self.pages.page.contains_key(self.active_page) {
+            return task;
+        }
+
+        let fallback = ancestors
+            .into_iter()
+            .find(|&entity| self.pages.page.contains_key(entity))
+            .or_else(|| self.pages.page_id::<panel::Page>());
+
+        match fallback {
+            Some(page) => Task::batch([task, self.activate_page(page)]),
+            None => task,
+        }
+    }
+
     /// Activates a page.
     fn activate_page(&mut self, page: page::Entity) -> Task<crate::Message> {
         let current_page = self.active_page;
