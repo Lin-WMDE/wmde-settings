@@ -455,6 +455,13 @@ pub fn update(
             };
 
             let names: Vec<String> = entries().into_iter().filter(|n| *n != name).collect();
+
+            // The button is disabled on the last panel; this holds if the list changed
+            // under it.
+            if names.is_empty() {
+                return Task::none();
+            }
+
             write_entries(&names);
             // The window leaves the dropped pages in `SettingsApp::update_panels`.
             sync(binder, &names);

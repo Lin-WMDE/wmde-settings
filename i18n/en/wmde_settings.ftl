@@ -539,6 +539,7 @@ panel-add = Add panel
     .confirm = Add
 
 panel-remove = Remove panel
+    .last = The last panel cannot be removed
 
 ## Desktop: Window management
 

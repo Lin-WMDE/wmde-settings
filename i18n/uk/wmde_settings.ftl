@@ -183,6 +183,7 @@ panel-active-display = Активний дисплей
 panel-add = Додати панель
     .confirm = Додати
 panel-remove = Вилучити панель
+    .last = Останню панель вилучити не можна
 
 ## Desktop: Window management
 

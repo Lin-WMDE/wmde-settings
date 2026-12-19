@@ -219,18 +219,35 @@ pub fn page_id(panel: &str) -> String {
     format!("panel:{panel}")
 }
 
+/// The last panel cannot be removed: the Start menu lives on a panel, and without one there
+/// is nothing left to open Settings from and put a panel back.
 fn remove_button() -> Section<crate::pages::Message> {
     crate::slab!(descriptions {
         remove = fl!("panel-remove");
+        last = fl!("panel-remove", "last");
     });
 
     Section::default()
         .descriptions(descriptions)
-        .view::<Page>(move |_binder, page, section| {
+        .view::<Page>(move |binder, page, section| {
             let descriptions = &section.descriptions;
-            button::destructive(&descriptions[remove])
-                .on_press(super::Message::Remove { page: page.entity })
-                .apply(Element::from)
-                .map(crate::pages::Message::Panels)
+            let only_one = binder
+                .page::<super::Page>()
+                .is_none_or(|list| list.panels.len() <= 1);
+
+            let button = button::destructive(&descriptions[remove]).on_press_maybe(
+                (!only_one).then_some(super::Message::Remove { page: page.entity }),
+            );
+
+            if only_one {
+                cosmic::widget::column::with_capacity(2)
+                    .push(button)
+                    .push(cosmic::widget::text::caption(&*descriptions[last]))
+                    .spacing(cosmic::theme::spacing().space_xxs)
+                    .apply(Element::from)
+            } else {
+                Element::from(button)
+            }
+            .map(crate::pages::Message::Panels)
         })
 }
