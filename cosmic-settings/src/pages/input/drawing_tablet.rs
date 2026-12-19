@@ -195,59 +195,38 @@ impl page::Page<crate::pages::Message> for Page {
     }
 
     fn subscription(&self, _core: &cosmic::Core) -> Subscription<crate::pages::Message> {
+        // WMDE: the udev monitors run in the subscription's own task rather than in threads
+        // blocking on the runtime's handle. Those threads outlived the page and the runtime,
+        // and their timers panicked with "context is being shutdown" when Settings closed.
         let tablet_subscription = Subscription::run(|| {
             stream::channel(
                 1,
                 move |mut emitter: futures::channel::mpsc::Sender<crate::pages::Message>| async move {
-                    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+                    let Some(mut async_fd) = udev_monitor("input") else {
+                        return;
+                    };
 
-                    let tokio_handle = tokio::runtime::Handle::current();
-                    std::thread::spawn(move || {
-                        tokio_handle.block_on(async move {
-                            let Ok(builder) = udev::MonitorBuilder::new() else {
-                                return;
-                            };
-
-                            let Ok(builder) = builder.match_subsystem("input") else {
-                                return;
-                            };
-
-                            let Ok(socket) = builder.listen() else {
-                                return;
-                            };
-
-                            let socket_res = unsafe { tokio::io::unix::AsyncFd::register(socket) };
-                            let Ok(mut async_fd) = socket_res else {
-                                return;
-                            };
-
-                            loop {
-                                if let Ok(mut guard) = async_fd.writable().await {
-                                    guard.clear_ready();
-
-                                    let input_event_occurred = &mut false;
-                                    async_fd.get_mut().iter().for_each(|event| {
-                                        let event_type = event.event_type();
-                                        if event_type == udev::EventType::Add
-                                            || event_type == udev::EventType::Remove
-                                        {
-                                            *input_event_occurred = true;
-                                        }
-                                    });
-
-                                    if *input_event_occurred && tx.send(()).await.is_err() {
-                                        break;
-                                    }
-                                }
-                                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    loop {
+                        let input_event_occurred = match async_fd.writable_mut().await {
+                            Ok(mut guard) => {
+                                guard.clear_ready();
+                                guard.get_inner().iter().fold(false, |occurred, event| {
+                                    let event_type = event.event_type();
+                                    occurred
+                                        || event_type == udev::EventType::Add
+                                        || event_type == udev::EventType::Remove
+                                })
                             }
-                        });
-                    });
+                            Err(_) => false,
+                        };
 
-                    while let Some(()) = rx.recv().await {
-                        if emitter.send(Message::RefreshTablets.into()).await.is_err() {
+                        if input_event_occurred
+                            && emitter.send(Message::RefreshTablets.into()).await.is_err()
+                        {
                             break;
                         }
+
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     }
                 },
             )
@@ -257,50 +236,26 @@ impl page::Page<crate::pages::Message> for Page {
             stream::channel(
                 1,
                 move |mut emitter: futures::channel::mpsc::Sender<crate::pages::Message>| async move {
-                    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+                    let Some(mut async_fd) = udev_monitor("drm") else {
+                        return;
+                    };
 
-                    let tokio_handle = tokio::runtime::Handle::current();
-                    std::thread::spawn(move || {
-                        tokio_handle.block_on(async move {
-                            let Ok(builder) = udev::MonitorBuilder::new() else {
-                                return;
-                            };
-
-                            let Ok(builder) = builder.match_subsystem("drm") else {
-                                return;
-                            };
-
-                            let Ok(socket) = builder.listen() else {
-                                return;
-                            };
-
-                            let socket_res = unsafe { tokio::io::unix::AsyncFd::register(socket) };
-                            let Ok(mut async_fd) = socket_res else {
-                                return;
-                            };
-
-                            loop {
-                                if let Ok(mut guard) = async_fd.writable().await {
-                                    guard.clear_ready();
-
-                                    let drm_hotplug_occurred = &mut false;
-                                    async_fd.get_mut().iter().for_each(|_| {
-                                        *drm_hotplug_occurred = true;
-                                    });
-
-                                    if *drm_hotplug_occurred && tx.send(()).await.is_err() {
-                                        break;
-                                    }
-                                }
-                                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    loop {
+                        let drm_hotplug_occurred = match async_fd.writable_mut().await {
+                            Ok(mut guard) => {
+                                guard.clear_ready();
+                                guard.get_inner().iter().count() > 0
                             }
-                        });
-                    });
+                            Err(_) => false,
+                        };
 
-                    while let Some(()) = rx.recv().await {
-                        if emitter.send(Message::RefreshDisplays.into()).await.is_err() {
+                        if drm_hotplug_occurred
+                            && emitter.send(Message::RefreshDisplays.into()).await.is_err()
+                        {
                             break;
                         }
+
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     }
                 },
             )
@@ -308,6 +263,16 @@ impl page::Page<crate::pages::Message> for Page {
 
         Subscription::batch(vec![tablet_subscription, display_subscription])
     }
+}
+
+/// WMDE: a udev monitor of one subsystem, registered with the runtime of the calling task.
+fn udev_monitor(subsystem: &str) -> Option<tokio::io::unix::AsyncFd<udev::MonitorSocket>> {
+    let socket = udev::MonitorBuilder::new()
+        .and_then(|builder| builder.match_subsystem(subsystem))
+        .and_then(|builder| builder.listen())
+        .ok()?;
+
+    unsafe { tokio::io::unix::AsyncFd::register(socket) }.ok()
 }
 
 impl page::AutoBind<crate::pages::Message> for Page {}

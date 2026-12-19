@@ -91,7 +91,8 @@ timedate1-zbus = { git = "https://github.com/pop-os/dbus-settings-bindings", opt
 tokio = { workspace = true, features = ["fs", "io-util", "process", "rt", "sync"] }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-udev = { version = "0.9.3", optional = true }
+# WMDE: `send` lets a page own its udev monitor in a runtime task instead of a thread.
+udev = { version = "0.9.3", optional = true, features = ["send"] }
 upower-zbus = { git = "https://github.com/pop-os/dbus-settings-bindings", optional = true }
 cosmic-bluez-zbus = { git = "https://github.com/pop-os/dbus-settings-bindings", optional = true }
 url = "2.5.9"

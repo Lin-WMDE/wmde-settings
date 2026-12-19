@@ -347,15 +347,15 @@ impl page::Page<crate::pages::Message> for Page {
             self.randr_handle = Some((canceller, randr_handle));
         }
 
-        // Channels for communicating messages from the DRM hotplug thread.
+        // WMDE: the DRM hotplug monitor is a task of the runtime rather than a thread of its
+        // own blocking on the runtime's handle. Such a thread outlived the runtime when the
+        // window closed, and its timer then panicked with "context is being shutdown". With
+        // the `send` feature of `udev` the socket can live in the task.
         let (hotplug_cancel_tx, hotplug_cancel_rx) = oneshot::channel::<()>();
-        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
 
-        // Spawn a background thread for asynchronously polling a udev monitor for DRM
-        // hotplug events. As udev is not thread-safe, it needs its own dedicated thread.
-        let tokio_handle = tokio::runtime::Handle::current();
-        std::thread::spawn(move || {
-            tokio_handle.block_on(async move {
+        let (hotplug_task, hotplug_handle) = Task::stream(stream::channel(
+            1,
+            |mut emitter: futures::channel::mpsc::Sender<pages::Message>| async move {
                 let Ok(builder) = udev::MonitorBuilder::new() else {
                     return;
                 };
@@ -373,20 +373,22 @@ impl page::Page<crate::pages::Message> for Page {
                     return;
                 };
 
-                let emitter = std::pin::pin!(async move {
+                let watch = std::pin::pin!(async move {
                     loop {
                         // If any DRM events occur, a message updating the display list will be sent.
-                        if let Ok(mut guard) = async_fd.writable().await {
-                            guard.clear_ready();
-
-                            let drm_hotplug_occurred = &mut false;
-                            async_fd.get_mut().iter().for_each(|_| {
-                                *drm_hotplug_occurred = true;
-                            });
-
-                            if *drm_hotplug_occurred {
-                                _ = tx.send(on_enter().await).await;
+                        // `writable_mut` and a guard dropped before the next await: the
+                        // socket is `Send` but not `Sync`, so no shared borrow of it may live
+                        // across an await.
+                        let drm_hotplug_occurred = match async_fd.writable_mut().await {
+                            Ok(mut guard) => {
+                                guard.clear_ready();
+                                guard.get_inner().iter().count() > 0
                             }
+                            Err(_) => false,
+                        };
+
+                        if drm_hotplug_occurred {
+                            _ = emitter.send(on_enter().await).await;
                         }
 
                         tokio::time::sleep(Duration::from_secs(3)).await;
@@ -397,17 +399,7 @@ impl page::Page<crate::pages::Message> for Page {
                     _ = hotplug_cancel_rx.await;
                 });
 
-                futures::future::select(cancellation, emitter).await;
-            });
-        });
-
-        // Forward messages from the DRM hotplug thread.
-        let (hotplug_task, hotplug_handle) = Task::stream(stream::channel(
-            1,
-            |mut emitter: futures::channel::mpsc::Sender<pages::Message>| async move {
-                while let Some(message) = rx.recv().await {
-                    _ = emitter.send(message).await;
-                }
+                futures::future::select(cancellation, watch).await;
             },
         ))
         .abortable();
