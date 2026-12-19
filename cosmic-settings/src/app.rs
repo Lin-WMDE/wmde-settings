@@ -235,6 +235,10 @@ impl cosmic::Application for SettingsApp {
             context_title: None,
         };
 
+        // WMDE: the sidebar rows reach the window's left edge, so the nav bar drops the
+        // border padding on that side.
+        app.core.window.nav_bar_flush = true;
+
         // WMDE: About and Hardware are top-level pages, and About is first - the app
         // opens on it. Order of these calls IS the order of the nav bar, and the pages of
         // one `NavGroup` go together: the list draws a header where the group changes.
