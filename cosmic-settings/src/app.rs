@@ -268,6 +268,7 @@ impl cosmic::Application for SettingsApp {
         // WMDE: parts of the desktop that are not applets and still have settings. What
         // is installed decides how many there are, so the children are registered below
         // rather than by type.
+        #[cfg(feature = "wayland")]
         let components_id = app.insert_page::<pages::components::Page>().id();
         // WMDE: shortcuts get their own entry instead of hiding under the keyboard.
         // They reach past the keyboard - the compositor runs some, applications run
@@ -290,6 +291,7 @@ impl cosmic::Application for SettingsApp {
         #[cfg(feature = "wayland")]
         panel::register_all(&mut app.pages);
 
+        #[cfg(feature = "wayland")]
         pages::components::register_all(&mut app.pages, components_id);
 
         // WMDE: the printers page sends the user to the optional components when CUPS is
