@@ -14,6 +14,9 @@ slotmap::new_key_type! {
 
 pub type ShowWhileFn<Message> = Box<dyn for<'a> Fn(&'a dyn Page<Message>) -> bool>;
 
+/// WMDE: text a section builds at runtime from its page model, such as device names.
+pub type SearchFn<Message> = Box<dyn for<'a> Fn(&'a dyn Page<Message>) -> Vec<String>>;
+
 pub type ViewFn<Message> = Box<
     dyn for<'a> Fn(
         &'a Binder<Message>,
@@ -38,6 +41,9 @@ pub struct Section<Message> {
     pub view_fn: ViewFn<Message>,
     #[setters(bool)]
     pub search_ignore: bool,
+    /// WMDE: runtime text the search matches besides the title and the descriptions.
+    #[setters(skip)]
+    pub search_fn: Option<SearchFn<Message>>,
 }
 
 impl<Message: Clone + 'static> Default for Section<Message> {
@@ -48,6 +54,7 @@ impl<Message: Clone + 'static> Default for Section<Message> {
             show_while: None,
             view_fn: Box::new(unimplemented),
             search_ignore: false,
+            search_fn: None,
         }
     }
 }
@@ -71,6 +78,42 @@ impl<Message: Clone + 'static> Section<Message> {
         }
 
         false
+    }
+
+    /// WMDE: matches the runtime text of [`Self::search_terms`] against the page model.
+    #[must_use]
+    pub fn search_matches_model(&self, model: &dyn Page<Message>, rule: &Regex) -> bool {
+        if self.search_ignore {
+            return false;
+        }
+
+        self.search_fn
+            .as_ref()
+            .is_some_and(|func| func(model).iter().any(|term| rule.is_match(term)))
+    }
+
+    /// WMDE: lets the search find text the section only has at runtime, which static
+    /// descriptions cannot hold: what the page collected after it was registered.
+    ///
+    /// # Panics
+    ///
+    /// Will panic if the `Model` type does not match the page type.
+    #[inline]
+    pub fn search_terms<Model: Page<Message>>(
+        mut self,
+        func: impl for<'a> Fn(&'a Model) -> Vec<String> + 'static,
+    ) -> Self {
+        self.search_fn = Some(Box::new(move |model: &dyn Page<Message>| {
+            let model = model.downcast_ref::<Model>().unwrap_or_else(|| {
+                panic!(
+                    "page model type mismatch: expected {}",
+                    std::any::type_name::<Model>()
+                )
+            });
+
+            func(model)
+        }));
+        self
     }
 
     #[inline]

@@ -233,7 +233,15 @@ impl<Message: Clone + 'static> Binder<Message> {
         self.content.iter().flat_map(move |(page, sections)| {
             sections
                 .iter()
-                .filter(|&id| self.sections[*id].search_matches(rule))
+                .filter(move |&id| {
+                    let section = &self.sections[*id];
+                    // WMDE: then the runtime text, which needs the page model.
+                    section.search_matches(rule)
+                        || self
+                            .page
+                            .get(page)
+                            .is_some_and(|model| section.search_matches_model(model.as_ref(), rule))
+                })
                 .map(move |&id| (page, id))
         })
     }

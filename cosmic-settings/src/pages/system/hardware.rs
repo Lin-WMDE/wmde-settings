@@ -123,6 +123,13 @@ fn firmware() -> Section<crate::pages::Message> {
     Section::default()
         .title(fl!("hardware-firmware"))
         .descriptions(descriptions)
+        .search_terms::<Page>(|page| {
+            let fw = &page.info.firmware;
+            [&fw.bios_vendor, &fw.board_vendor, &fw.board_name]
+                .into_iter()
+                .filter_map(|value| value.as_str().map(str::to_owned))
+                .collect()
+        })
         .view::<Page>(move |_binder, page, section| {
             let desc = &section.descriptions;
             let fw = &page.info.firmware;
@@ -202,6 +209,16 @@ fn processor() -> Section<crate::pages::Message> {
     Section::default()
         .title(fl!("hardware-processor"))
         .descriptions(descriptions)
+        .search_terms::<Page>(|page| {
+            page.info
+                .summary
+                .cpu
+                .model
+                .as_str()
+                .map(str::to_owned)
+                .into_iter()
+                .collect()
+        })
         .view::<Page>(move |_binder, page, section| {
             let desc = &section.descriptions;
             let cpu = &page.info.summary.cpu;
@@ -236,6 +253,19 @@ fn storage() -> Section<crate::pages::Message> {
     Section::default()
         .title(fl!("hardware-storage"))
         .descriptions(descriptions)
+        .search_terms::<Page>(|page| {
+            page.info
+                .disks
+                .iter()
+                .flat_map(|disk| {
+                    [disk.title(), disk.name.clone()].into_iter().chain(
+                        disk.partitions
+                            .iter()
+                            .map(|partition| partition.name.clone()),
+                    )
+                })
+                .collect()
+        })
         .view::<Page>(move |_binder, page, section| {
             let mut view = settings::section().title(&section.title);
 
@@ -294,6 +324,27 @@ fn graphics() -> Section<crate::pages::Message> {
     Section::default()
         .title(fl!("hardware-graphics"))
         .descriptions(descriptions)
+        .search_terms::<Page>(|page| {
+            let graphics = &page.info.graphics;
+            graphics
+                .gpus
+                .iter()
+                .map(wmde_hardware::Gpu::title)
+                .chain(
+                    graphics
+                        .displays
+                        .iter()
+                        .filter(|display| display.connected)
+                        .flat_map(|display| {
+                            [&display.make, &display.model]
+                                .into_iter()
+                                .flatten()
+                                .cloned()
+                                .chain([display.connector.clone()])
+                        }),
+                )
+                .collect()
+        })
         .view::<Page>(move |_binder, page, section| {
             let mut view = settings::section().title(&section.title);
             let graphics = &page.info.graphics;
@@ -348,6 +399,15 @@ fn network() -> Section<crate::pages::Message> {
     Section::default()
         .title(fl!("hardware-network"))
         .descriptions(descriptions)
+        .search_terms::<Page>(|page| {
+            page.info
+                .network
+                .iter()
+                .filter(|iface| !iface.is_virtual())
+                .flat_map(|iface| [Some(iface.name.clone()), iface.driver.clone()])
+                .flatten()
+                .collect()
+        })
         .view::<Page>(move |_binder, page, section| {
             let desc = &section.descriptions;
             let mut view = settings::section().title(&section.title);
@@ -401,6 +461,7 @@ fn usb() -> Section<crate::pages::Message> {
     Section::default()
         .title(fl!("hardware-usb"))
         .descriptions(descriptions)
+        .search_terms::<Page>(|page| page.info.usb.iter().map(|device| device.title()).collect())
         .view::<Page>(move |_binder, page, section| {
             let mut view = settings::section().title(&section.title);
 
@@ -432,6 +493,14 @@ fn pci() -> Section<crate::pages::Message> {
     Section::default()
         .title(fl!("hardware-pci"))
         .descriptions(descriptions)
+        .search_terms::<Page>(|page| {
+            page.info
+                .pci
+                .iter()
+                .flat_map(|device| [Some(device.title()), device.class_name.clone()])
+                .flatten()
+                .collect()
+        })
         .view::<Page>(move |_binder, page, section| {
             let mut view = settings::section().title(&section.title);
 
