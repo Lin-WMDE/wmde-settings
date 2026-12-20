@@ -12,6 +12,10 @@ use std::collections::HashMap;
 use super::custom::Page;
 use super::{ContextView, Message};
 
+/// WMDE: whether the interface text tint row is shown. The tint is written to the theme,
+/// but interface text does not take it, so the row stays hidden like the frosted glass.
+const SHOW_TEXT_TINT: bool = false;
+
 #[allow(clippy::too_many_lines)]
 pub fn section() -> Section<crate::pages::Message> {
     let (descriptions, label_keys) = i18n();
@@ -23,13 +27,18 @@ pub fn section() -> Section<crate::pages::Message> {
             let label_keys = label_keys.clone();
             let descriptions = &section.descriptions;
             let theme_manager = &page.theme_manager;
+            // WMDE: the rows past the hidden one are added after `section` is shadowed.
+            let section_ref = section;
 
             let mut section = settings::section()
                 .add(accent_color_palette(page, section, &label_keys))
                 .add(application_background(page, section, &label_keys))
-                .add(container_background(page, section, &label_keys))
-                .add(interface_text(page, section, &label_keys))
-                .add(control_tint(page, section, &label_keys))
+                .add(container_background(page, section, &label_keys));
+            if SHOW_TEXT_TINT {
+                section = section.add(interface_text(page, section_ref, &label_keys));
+            }
+            section = section
+                .add(control_tint(page, section_ref, &label_keys))
                 .add(
                     settings::item::builder(&descriptions[label_keys["window_hint_toggle"]])
                         .toggler(
@@ -249,7 +258,7 @@ pub fn color_button<'a, Message: 'a + Clone>(
 #[inline]
 fn i18n() -> (slab::Slab<String>, HashMap<String, usize>) {
     let mut descriptions = slab::Slab::new();
-    let keys: HashMap<String, usize> = HashMap::from([
+    let mut keys: HashMap<String, usize> = HashMap::from([
         ("auto".into(), descriptions.insert(fl!("auto"))),
         (
             "accent_color".into(),
@@ -286,6 +295,15 @@ fn i18n() -> (slab::Slab<String>, HashMap<String, usize>) {
             descriptions.insert(fl!("window-hint-accent")),
         ),
     ]);
+
+    // WMDE: a hidden row is not offered by the search either.
+    if !SHOW_TEXT_TINT {
+        for key in ["text_tint", "text_tint_desc"] {
+            if let Some(index) = keys.remove(key) {
+                descriptions.remove(index);
+            }
+        }
+    }
 
     (descriptions, keys)
 }
