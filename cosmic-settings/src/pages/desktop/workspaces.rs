@@ -79,17 +79,25 @@ impl Default for Page {
     }
 }
 
+/// WMDE: whether the workspaces overview section is shown.
+const SHOW_ACTION_ON_TYPING: bool = false;
+
 impl page::Page<crate::pages::Message> for Page {
     fn content(
         &self,
         sections: &mut SlotMap<section::Entity, Section<crate::pages::Message>>,
     ) -> Option<page::Content> {
-        Some(vec![
-            sections.insert(action_on_typing()),
+        let mut content = vec![
             sections.insert(multi_behavior()),
             sections.insert(workspace_orientation()),
             sections.insert(workspace_navigation()),
-        ])
+        ];
+        // WMDE: the stack has no workspaces overview for typing to open, so the setting is
+        // hidden; its code and key stay.
+        if SHOW_ACTION_ON_TYPING {
+            content.insert(0, sections.insert(action_on_typing()));
+        }
+        Some(content)
     }
 
     fn info(&self) -> page::Info {
