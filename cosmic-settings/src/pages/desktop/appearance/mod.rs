@@ -78,6 +78,12 @@ pub struct Page {
     tk_config: Option<Config>,
     apply_theme_global: bool,
     day_time: bool,
+
+    /// WMDE: the compositor config and its `backdrop_titlebars` key.
+    #[cfg(feature = "cosmic-comp-config")]
+    comp_config: Option<Config>,
+    #[cfg(feature = "cosmic-comp-config")]
+    backdrop_titlebars: bool,
 }
 
 impl Default for Page {
@@ -95,6 +101,13 @@ impl From<theme_manager::Manager> for Page {
         let glass = theme_manager.theme().alpha_map.guess_offset();
         let frosted_mode = frosted_mode_of(frosted, glass);
         let is_dark = theme_mode.is_dark;
+        #[cfg(feature = "cosmic-comp-config")]
+        let comp_config = Config::new(
+            crate::config::COSMIC_COMP_CONFIG,
+            crate::config::COSMIC_COMP_CONFIG_VERSION,
+        )
+        .inspect_err(|err| tracing::error!(?err, "failed to open the compositor config"))
+        .ok();
         Self {
             entity: page::Entity::null(),
             on_enter_handle: None,
@@ -128,6 +141,15 @@ impl From<theme_manager::Manager> for Page {
             tk_config,
             apply_theme_global: cosmic::config::apply_theme_global(),
             day_time: true,
+            #[cfg(feature = "cosmic-comp-config")]
+            backdrop_titlebars: comp_config
+                .as_ref()
+                .and_then(|config| config.get::<bool>(BACKDROP_TITLEBARS).ok())
+                .unwrap_or_else(|| {
+                    cosmic_comp_config::CosmicCompConfig::default().backdrop_titlebars
+                }),
+            #[cfg(feature = "cosmic-comp-config")]
+            comp_config,
         }
     }
 }
@@ -171,6 +193,12 @@ pub enum Message {
     DrawerFont(drawer::FontMessage),
     DrawerIcon(drawer::IconMessage),
     ApplyThemeGlobal(bool),
+    /// WMDE: the wallpaper backdrop under window title bars on or off.
+    #[cfg(feature = "cosmic-comp-config")]
+    BackdropTitlebars(bool),
+    /// WMDE: the compositor config changed, here or anywhere else.
+    #[cfg(feature = "cosmic-comp-config")]
+    CompConfigUpdate(Box<cosmic_comp_config::CosmicCompConfig>),
 
     FocusFontInput,
     GapSize(u32),
@@ -210,6 +238,10 @@ impl From<Message> for crate::pages::Message {
 
 /// WMDE: whether the frosted glass section is shown on the Appearance page.
 const SHOW_FROSTED_GLASS: bool = false;
+
+/// WMDE: the compositor key that puts the wallpaper backdrop under window title bars.
+#[cfg(feature = "cosmic-comp-config")]
+const BACKDROP_TITLEBARS: &str = "backdrop_titlebars";
 
 impl Page {
     #[allow(clippy::too_many_lines)]
@@ -484,6 +516,21 @@ impl Page {
                         "failed to apply theme to GNOME apps because the CosmicTk config is missing"
                     );
                 }
+            }
+
+            #[cfg(feature = "cosmic-comp-config")]
+            Message::BackdropTitlebars(enabled) => {
+                if let Some(config) = self.comp_config.as_ref() {
+                    match config.set(BACKDROP_TITLEBARS, enabled) {
+                        Ok(()) => self.backdrop_titlebars = enabled,
+                        Err(err) => tracing::error!(?err, "failed to set {BACKDROP_TITLEBARS}"),
+                    }
+                }
+            }
+
+            #[cfg(feature = "cosmic-comp-config")]
+            Message::CompConfigUpdate(comp_config) => {
+                self.backdrop_titlebars = comp_config.backdrop_titlebars;
             }
 
             Message::DrawerColor(u) => {
@@ -1014,6 +1061,8 @@ pub fn interface_density() -> Section<crate::pages::Message> {
 #[allow(clippy::too_many_lines)]
 pub fn window_management() -> Section<crate::pages::Message> {
     crate::slab!(descriptions {
+        backdrop = fl!("titlebar-backdrop");
+        backdrop_desc = fl!("titlebar-backdrop", "desc");
         active_hint = fl!("window-management-appearance", "active-hint");
         gaps = fl!("window-management-appearance", "gaps");
         shadow_and_corners_txt = fl!("shadow-and-corners");
@@ -1025,8 +1074,19 @@ pub fn window_management() -> Section<crate::pages::Message> {
         .view::<Page>(move |_binder, page, section| {
             let descriptions = &section.descriptions;
 
-            let mut section = settings::section()
-                .title(&section.title)
+            let mut section = settings::section().title(&section.title);
+
+            // WMDE: the backdrop goes first, above the hint and the gaps.
+            #[cfg(feature = "cosmic-comp-config")]
+            {
+                section = section.add(
+                    settings::item::builder(&descriptions[backdrop])
+                        .description(&descriptions[backdrop_desc])
+                        .toggler(page.backdrop_titlebars, Message::BackdropTitlebars),
+                );
+            }
+
+            section = section
                 .add(settings::item::builder(&descriptions[active_hint]).control(
                     widget::spin_button(
                         page.theme_manager.builder().active_hint.to_string(),

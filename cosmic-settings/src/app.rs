@@ -1036,6 +1036,14 @@ impl cosmic::Application for SettingsApp {
                     );
                 }
 
+                // WMDE: the Appearance page caches the title bar backdrop key.
+                if let Some(page) = self.pages.page_mut::<appearance::Page>() {
+                    tasks.push(
+                        page.update(appearance::Message::CompConfigUpdate(comp_config.clone()))
+                            .map(Into::into),
+                    );
+                }
+
                 // WMDE: the Displays page caches the two pointer-crossing keys, so it has to
                 // hear about changes made anywhere else too.
                 #[cfg(feature = "page-display")]

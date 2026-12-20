@@ -1630,3 +1630,8 @@ printers-error =
     .name-taken = A printer with this name already exists.
     .name-invalid = The name cannot contain spaces, quotes or the characters / \ ? #, nor start with a hyphen.
     .text = The name and the location cannot contain control characters.
+
+## WMDE: wallpaper under window title bars
+
+titlebar-backdrop = Wallpaper under window title bars
+    .desc = The title bar of the active window shows the blurred desktop wallpaper
