@@ -8,12 +8,12 @@ pub mod accessibility;
 /// WMDE: applet settings pages, built at runtime from installed schemas.
 #[cfg(feature = "wayland")]
 pub mod applets;
-/// WMDE: built on the applet pages and the panel's applet list, so it goes with them.
-#[cfg(feature = "wayland")]
-pub mod components;
 pub mod applications;
 #[cfg(feature = "page-bluetooth")]
 pub mod bluetooth;
+/// WMDE: built on the applet pages and the panel's applet list, so it goes with them.
+#[cfg(feature = "wayland")]
+pub mod components;
 pub mod desktop;
 #[cfg(feature = "page-display")]
 pub mod display;
