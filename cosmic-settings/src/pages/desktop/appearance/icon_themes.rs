@@ -168,11 +168,18 @@ pub async fn fetch() -> Message {
             buffer.clear();
             let mut name = None;
             let mut valid_dirs = Vec::new();
+            // WMDE: an icon theme lists its icon directories. A cursor theme has an
+            // index.theme too, but no `Directories`, and is no icon theme to offer.
+            let mut has_directories = false;
 
             let mut line_reader = tokio::io::BufReader::new(file);
             while let Ok(read) = line_reader.read_line(&mut buffer).await {
                 if read == 0 {
                     break;
+                }
+
+                if buffer.starts_with("Directories=") {
+                    has_directories = true;
                 }
 
                 if let Some(is_hidden) = buffer.strip_prefix("Hidden=") {
@@ -201,6 +208,12 @@ pub async fn fetch() -> Message {
                 }
 
                 buffer.clear();
+            }
+
+            // WMDE: skipped before its name is recorded, so a cursor theme named like an
+            // icon theme does not take that name over for `Inherits`.
+            if !has_directories {
+                continue;
             }
 
             if let Some(name) = name {
