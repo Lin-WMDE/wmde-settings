@@ -161,11 +161,6 @@ pub fn unescape_octal(s: &str) -> String {
     out
 }
 
-/// Splits an uptime in seconds into days/hours/minutes for the caller to localise.
-pub fn split_duration(secs: u64) -> (u64, u64, u64) {
-    (secs / 86400, (secs % 86400) / 3600, (secs % 3600) / 60)
-}
-
 /// Parses a `key=value` file such as `/etc/os-release`, stripping surrounding quotes.
 pub fn parse_env_file(contents: &str) -> Vec<(String, String)> {
     contents

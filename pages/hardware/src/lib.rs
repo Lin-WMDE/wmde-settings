@@ -109,8 +109,6 @@ pub struct SysInfo {
     pub firmware: Firmware,
     pub disks: Vec<Disk>,
     pub network: Vec<Interface>,
-    /// True when `/usr/share/hwdata` was missing, so device names are raw hex ids.
-    pub hwids_missing: bool,
 }
 
 impl SysInfo {
@@ -144,7 +142,6 @@ impl SysInfo {
             firmware,
             disks,
             network,
-            hwids_missing: !ids.available(),
         }
     }
 }
@@ -157,11 +154,9 @@ pub struct Summary {
     pub model: Value,
     pub board: Value,
     pub os_name: Value,
-    pub os_build: Value,
     pub kernel: Value,
     pub architecture: Value,
     pub hostname: Value,
-    pub uptime_secs: Option<u64>,
     pub cpu: Cpu,
     pub mem_total_bytes: Option<u64>,
     pub swap_total_bytes: Option<u64>,
@@ -334,7 +329,6 @@ pub struct PciRaw {
     pub subsystem_device_id: Option<u16>,
     pub revision: u8,
     pub driver: Option<String>,
-    pub modules: Vec<String>,
     pub irq: Option<u32>,
     pub numa_node: Option<i32>,
     /// DRM nodes bound to this device, e.g. `["card1", "renderD128"]`.

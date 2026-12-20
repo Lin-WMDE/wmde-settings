@@ -44,14 +44,12 @@ pub fn probe(graphics: &Graphics, disks: &[Disk]) -> Summary {
             os_field(&os, "NAME"),
             os_field(&os, "ID"),
         ]),
-        os_build: os_field(&os, "BUILD_ID"),
         kernel: Value::from_path("/proc/sys/kernel/osrelease"),
         architecture: Value::first_known([
             Value::from_option(uname_machine()),
             Value::known(std::env::consts::ARCH),
         ]),
         hostname: Value::from_path("/proc/sys/kernel/hostname"),
-        uptime_secs: parse_uptime(&read_trim("/proc/uptime").unwrap_or_default()),
         cpu: cpu(),
         mem_total_bytes,
         swap_total_bytes,
@@ -274,12 +272,6 @@ fn display_server() -> DisplayServer {
     }
 }
 
-/// Seconds since boot, from the first field of `/proc/uptime`.
-fn parse_uptime(contents: &str) -> Option<u64> {
-    let secs: f64 = contents.split_whitespace().next()?.parse().ok()?;
-    (secs.is_finite() && secs >= 0.0).then_some(secs as u64)
-}
-
 /// Total RAM and swap, in bytes.
 fn parse_meminfo(contents: &str) -> (Option<u64>, Option<u64>) {
     let mut mem = None;
@@ -347,14 +339,6 @@ mod tests {
         assert_eq!(mem, Some(1_048_576));
         assert_eq!(swap, None);
         assert_eq!(parse_meminfo("nonsense\n"), (None, None));
-    }
-
-    #[test]
-    fn uptime_takes_the_first_field() {
-        assert_eq!(parse_uptime("312052.16 8628804.64\n"), Some(312_052));
-        assert_eq!(parse_uptime("0.42 0.40"), Some(0));
-        assert_eq!(parse_uptime(""), None);
-        assert_eq!(parse_uptime("nan 1.0"), None);
     }
 
     #[test]

@@ -50,9 +50,6 @@ pub struct Wanted {
 
 #[derive(Debug, Default)]
 pub struct HwIds {
-    /// At least one hwdata file was readable. Everything else can legitimately be empty.
-    loaded_any: bool,
-
     pci_vendors: HashMap<u16, String>,
     pci_devices: HashMap<(u16, u16), String>,
     pci_subsystems: HashMap<(u16, u16, u16, u16), String>,
@@ -74,34 +71,19 @@ impl HwIds {
         let mut ids = Self::default();
 
         match read_first(PCI_PATHS) {
-            Some(data) => {
-                ids.parse_pci(&data, wanted);
-                ids.loaded_any = true;
-            }
+            Some(data) => ids.parse_pci(&data, wanted),
             None => log::warn!("no readable pci.ids; PCI devices will show raw ids"),
         }
         match read_first(USB_PATHS) {
-            Some(data) => {
-                ids.parse_usb(&data, wanted);
-                ids.loaded_any = true;
-            }
+            Some(data) => ids.parse_usb(&data, wanted),
             None => log::warn!("no readable usb.ids; USB devices will show raw ids"),
         }
         match read_first(PNP_PATHS) {
-            Some(data) => {
-                ids.parse_pnp(&data);
-                ids.loaded_any = true;
-            }
+            Some(data) => ids.parse_pnp(&data),
             None => log::debug!("no readable pnp.ids; monitors will show their EDID code"),
         }
 
         ids
-    }
-
-    /// False when no hwdata file could be read at all, so the UI can say device names
-    /// are unavailable and only raw ids are shown.
-    pub fn available(&self) -> bool {
-        self.loaded_any
     }
 
     pub fn pci_vendor(&self, vendor: u16) -> Option<&str> {
@@ -713,9 +695,8 @@ VT 0100  Vendor
     }
 
     #[test]
-    fn empty_load_is_not_available() {
+    fn empty_load_resolves_nothing() {
         let ids = HwIds::default();
-        assert!(!ids.available());
         assert_eq!(ids.pci_vendor(0x8086), None);
         assert_eq!(ids.pci_class(0x03, 0x00, 0x00), None);
         assert_eq!(ids.usb_class(0x09, 0x00, 0x00), None);
