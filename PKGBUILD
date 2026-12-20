@@ -25,8 +25,9 @@ license=('GPL-3.0-only')
 # claiming the name would be a lie and would keep `pacman -S wmde-sysinfo` alive for good.
 replaces=('wmde-sysinfo')
 conflicts=('wmde-sysinfo')
-# Runtime: wayland client, xkbcommon, udev (display page), pipewire + libpulse
-# (sound page audio client), fontconfig/expat (font handling). Verify with namcap.
+# Runtime: wayland client, xkbcommon, udev (display page), pipewire (sound page audio
+# client), fontconfig/expat (font handling). Verify with namcap. libpulse is not here: the
+# binary neither links nor dlopens it and runs no pactl.
 # hwdata came in with the Hardware page: without /usr/share/hwdata/{pci,usb,pnp}.ids the
 # PCI, USB and display rows can only show raw hex ids. pciutils is deliberately NOT here -
 # the point of absorbing wmde-sysinfo was to drop the two `lspci -nn` subprocesses.
@@ -44,7 +45,7 @@ conflicts=('wmde-sysinfo')
 # /usr/lib/wmde/wmde-print-helper for lpadmin and friends. CUPS stays optional: it comes with
 # the printing optional component, and without it the page points there.
 depends=('glibc' 'gcc-libs' 'wayland' 'libxkbcommon' 'libinput' 'udev'
-         'pipewire' 'libpulse' 'fontconfig' 'expat' 'dav1d' 'hwdata'
+         'pipewire' 'fontconfig' 'expat' 'dav1d' 'hwdata'
          'hicolor-icon-theme' 'pacman-contrib' 'fakeroot' 'polkit' 'systemd' 'sudo')
 # Sibling WMDE forks consumed as local path/patch crates at build time; runtime
 # integration (daemon, panel, comp) is provided by their own packages.
