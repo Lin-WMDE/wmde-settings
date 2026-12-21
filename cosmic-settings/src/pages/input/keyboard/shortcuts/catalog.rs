@@ -13,7 +13,7 @@
 //! substitute a file list for `%U` at the time a key is pressed.
 
 use cosmic::desktop::fde::IconSource;
-use cosmic::desktop::{DesktopEntryData, load_applications};
+use cosmic::desktop::load_applications;
 
 /// One line of the picker: a thing a key combination can be bound to.
 #[derive(Clone, Debug)]
@@ -67,15 +67,14 @@ pub fn load(locales: &[String]) -> Vec<Entry> {
     for app in load_applications(locales, false, None) {
         let icon = app.icon.clone();
 
-        if let Some(command) = launch_command(&app, &terminal) {
+        if let Some(command) = command(app.exec.as_deref(), app.terminal, &terminal) {
             entries.push(Entry::new(app.name.clone(), None, icon.clone(), command));
         }
 
         for action in &app.desktop_actions {
-            let command = strip_field_codes(&action.exec);
-            if command.is_empty() {
+            let Some(command) = command(Some(&action.exec), app.terminal, &terminal) else {
                 continue;
-            }
+            };
             entries.push(Entry::new(
                 action.name.clone(),
                 Some(app.name.clone()),
@@ -103,14 +102,15 @@ pub fn load(locales: &[String]) -> Vec<Entry> {
     entries
 }
 
-/// The command that starts an application; for a terminal one, `terminal` goes before it.
-fn launch_command(app: &DesktopEntryData, terminal: &str) -> Option<String> {
-    let exec = strip_field_codes(app.exec.as_deref()?);
+/// The command of an application or of its action. `Terminal` is a key of the whole entry, so
+/// for a terminal application `terminal` goes before both.
+fn command(exec: Option<&str>, in_terminal: bool, terminal: &str) -> Option<String> {
+    let exec = strip_field_codes(exec?);
     if exec.is_empty() {
         return None;
     }
 
-    Some(if app.terminal {
+    Some(if in_terminal {
         format!("{terminal} {exec}")
     } else {
         exec
@@ -186,23 +186,20 @@ mod tests {
 
     #[test]
     fn only_a_terminal_application_is_run_in_a_terminal() {
-        let app = |terminal| DesktopEntryData {
-            exec: Some("htop --tree %U".to_string()),
-            terminal,
-            ..DesktopEntryData::default()
-        };
+        let exec = Some("htop --tree %U");
         assert_eq!(
-            launch_command(&app(true), "xdg-terminal-exec").as_deref(),
+            command(exec, true, "xdg-terminal-exec").as_deref(),
             Some("xdg-terminal-exec htop --tree")
         );
         assert_eq!(
-            launch_command(&app(true), "wmde-term -e").as_deref(),
+            command(exec, true, "wmde-term -e").as_deref(),
             Some("wmde-term -e htop --tree")
         );
         assert_eq!(
-            launch_command(&app(false), "xdg-terminal-exec").as_deref(),
+            command(exec, false, "xdg-terminal-exec").as_deref(),
             Some("htop --tree")
         );
+        assert_eq!(command(Some("%U"), true, "xdg-terminal-exec"), None);
     }
 
     #[test]
