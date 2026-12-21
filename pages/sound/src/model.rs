@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use cosmic_settings_audio_client::{
-    self as audio_client, Availability, PlaybackInfo, ProfileInfo, RouteInfo,
+    self as audio_client, Availability, NodeInfo, PlaybackInfo, ProfileInfo, RouteInfo,
 };
 use intmap::IntMap;
 
@@ -101,6 +101,8 @@ pub struct Nodes {
     pub balance: Vec<Option<f32>>,
     pub card_profile_device: Vec<Option<u32>>,
     pub description: Vec<String>,
+    /// WMDE: the number the label puts before the description, 1 without one.
+    pub number: Vec<u32>,
     pub devices: Vec<Option<NodeId>>,
     pub display: Vec<Arc<str>>,
     pub mute: Vec<bool>,
@@ -126,7 +128,11 @@ impl Nodes {
             .enumerate()
             .map(|(index, display)| (index as u16, display))
             .collect::<Vec<_>>();
-        enumerated_displays.sort_by_key(|v| v.1.clone());
+        // WMDE: twins stand together, the one without a number first.
+        enumerated_displays.sort_by_cached_key(|(index, display)| {
+            let index = usize::from(*index);
+            sort_key(display, &self.description[index], self.number[index])
+        });
         let (indexes, displays): (Vec<_>, Vec<_>) = enumerated_displays.into_iter().unzip();
         self.sorted_display = displays;
         self.sorted_index = indexes;
@@ -139,6 +145,7 @@ impl Nodes {
         self.balance.remove(pos);
         self.card_profile_device.remove(pos);
         self.description.remove(pos);
+        self.number.remove(pos);
         self.devices.remove(pos);
         self.display.remove(pos);
         self.mute.remove(pos);
@@ -248,6 +255,7 @@ impl Model {
                     {
                         self.sinks.description[pos] =
                             self.translate(shown_label(&node.label, &node.description));
+                        self.sinks.number[pos] = twin_number(&node);
                         self.sinks.name[pos] = node.name;
                         self.sinks.card_profile_device[pos] = node.card_profile_device;
                         pos
@@ -256,6 +264,7 @@ impl Model {
                         self.sinks
                             .description
                             .push(self.translate(shown_label(&node.label, &node.description)));
+                        self.sinks.number.push(twin_number(&node));
                         self.sinks.id.push(node_id);
                         self.sinks.volume.push(0);
                         self.sinks.balance.push(None);
@@ -311,6 +320,7 @@ impl Model {
                         if let Some(pos) = self.sources.id.iter().position(|&id| id == node_id) {
                             self.sources.description[pos] =
                                 self.translate(shown_label(&node.label, &node.description));
+                            self.sources.number[pos] = twin_number(&node);
                             self.sources.name[pos] = node.name;
                             self.sources.card_profile_device[pos] = node.card_profile_device;
                             pos
@@ -319,6 +329,7 @@ impl Model {
                                 .description
                                 .push(self.translate(shown_label(&node.label, &node.description)));
                             self.sources.display.push(Arc::default());
+                            self.sources.number.push(twin_number(&node));
                             self.sources.id.push(node_id);
                             self.sources.volume.push(0);
                             self.sources.balance.push(None);
@@ -475,31 +486,39 @@ impl Model {
                                 && route.devices.contains(&card_profile_device)
                                 && !matches!(route.availability, Availability::No)
                         })
-                        .map(|route| Input {
-                            label: node_name(
-                                &self.translate(&route.description),
-                                &self.sources.description[pos],
-                            )
-                            .to_string(),
-                            node,
-                            route: Some(InputPort {
-                                device,
-                                card_profile_device,
-                                index: route.index,
-                            }),
+                        .map(|route| {
+                            let input = Input {
+                                label: node_name(
+                                    &self.translate(&route.description),
+                                    &self.sources.description[pos],
+                                )
+                                .to_string(),
+                                node,
+                                route: Some(InputPort {
+                                    device,
+                                    card_profile_device,
+                                    index: route.index,
+                                }),
+                            };
+                            (pos, input)
                         }),
                 );
             }
             if inputs.len() == before {
-                inputs.push(Input {
+                let input = Input {
                     label: self.sources.display[pos].to_string(),
                     node,
                     route: None,
-                });
+                };
+                inputs.push((pos, input));
             }
         }
-        inputs.sort_by(|a, b| a.label.cmp(&b.label).then(a.node.cmp(&b.node)));
-        inputs
+        inputs.sort_by_cached_key(|(pos, input)| {
+            let nodes = &self.sources;
+            let key = sort_key(&input.label, &nodes.description[*pos], nodes.number[*pos]);
+            (key, input.node)
+        });
+        inputs.into_iter().map(|(_, input)| input).collect()
     }
 
     /// WMDE: the position in `inputs` of the default source, on the jack it is using.
@@ -654,6 +673,28 @@ fn shown_label<'a>(label: &'a str, description: &'a str) -> &'a str {
     if label.is_empty() { description } else { label }
 }
 
+/// WMDE: the number in the label of a twin (`2- USB Audio Device`), 1 for the first one.
+fn twin_number(node: &NodeInfo) -> u32 {
+    node.label
+        .strip_suffix(node.description.as_str())
+        .and_then(|number| number.strip_suffix("- "))
+        .and_then(|number| number.parse().ok())
+        .unwrap_or(1)
+}
+
+/// WMDE: a row sorts by its text without the number of a twin, then by that number.
+/// `description` is the end of `display`, after the route.
+fn sort_key(display: &str, description: &str, number: u32) -> (String, u32) {
+    let unnumbered = display.strip_suffix(description).and_then(|route| {
+        let name = description.strip_prefix(&format!("{number}- "))?;
+        Some([route, name].concat())
+    });
+    match unnumbered {
+        Some(text) if number > 1 => (text, number),
+        _ => (display.to_owned(), number),
+    }
+}
+
 /// WMDE: what the routes of its device say about an input.
 enum InputRoute<'a> {
     /// An available route names the input: its name goes before the device's.
@@ -681,7 +722,7 @@ fn input_route(routes: Option<&Vec<RouteInfo>>, card_profile_device: u32) -> Inp
 #[cfg(test)]
 mod tests {
     use super::*;
-    use audio_client::{Event, NodeInfo};
+    use audio_client::Event;
 
     const CARD: u32 = 7;
 
@@ -758,6 +799,71 @@ mod tests {
             node(1, false, 0),
         ]);
         assert_eq!(one_left.1, ["Port - 2- Card"]);
+    }
+
+    fn loose(id: u32, is_sink: bool, profile: &str, description: &str, label: &str) -> Event {
+        Event::Node(
+            id,
+            NodeInfo {
+                name: String::new(),
+                description: description.into(),
+                device_profile_description: profile.into(),
+                device_id: None,
+                card_profile_device: None,
+                is_sink,
+                label: label.into(),
+            },
+        )
+    }
+
+    /// The same rows as in the test of the sound applet, whose order this has to match.
+    #[test]
+    fn twins_stand_together_in_the_order_of_their_numbers() {
+        const USB: &str = "USB Audio Device";
+        for is_sink in [true, false] {
+            let mut model = Model::default();
+            model.text.usb_audio = "USB Audio".into();
+            for (id, profile, description, label) in [
+                (1, "", USB, "10- USB Audio Device"),
+                (2, "Analog Output", "Loopback", "2- Loopback"),
+                (3, "", USB, "2- USB Audio Device"),
+                (4, "", "Dock Headphones", "Dock Headphones"),
+                (5, "Analog Output", "Loopback", "Loopback"),
+                (6, "", USB, USB),
+                (7, "Analog Output / Speaker", "Built-in Audio", ""),
+            ] {
+                model.update(loose(id, is_sink, profile, description, label));
+            }
+            let order = [
+                "Analog Output - Loopback",
+                "Analog Output - 2- Loopback",
+                "Analog Output / Speaker - Built-in Audio",
+                "Dock Headphones",
+                "USB Audio Device",
+                "2- USB Audio Device",
+                "10- USB Audio Device",
+            ];
+            let nodes = if is_sink {
+                &model.sinks
+            } else {
+                &model.sources
+            };
+            let rows: Vec<&str> = nodes.sorted_display.iter().map(|row| &**row).collect();
+            assert_eq!(rows, order);
+            if !is_sink {
+                let inputs = model.inputs();
+                let rows: Vec<&str> = inputs.iter().map(|input| input.label.as_str()).collect();
+                assert_eq!(rows, order);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_label_numbers_a_twin() {
+        assert_eq!(
+            sort_key("2- Channel DAC", "2- Channel DAC", 1),
+            ("2- Channel DAC".to_owned(), 1)
+        );
     }
 
     fn jack(index: u32, name: &str, availability: Availability) -> RouteInfo {
