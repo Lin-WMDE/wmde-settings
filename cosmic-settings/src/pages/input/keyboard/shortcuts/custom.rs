@@ -118,6 +118,17 @@ impl AddShortcut {
 
 impl Page {
     pub fn update(&mut self, message: Message) -> Task<crate::app::Message> {
+        // WMDE: the key subscription ends with the edit, but an event queued before that, such
+        // as the release of Super, still arrives.
+        if self.add_shortcut.editing.is_none()
+            && matches!(
+                message,
+                Message::ModifiersChanged(..) | Message::KeyPressed(..) | Message::KeyReleased(..)
+            )
+        {
+            return Task::none();
+        }
+
         match message {
             Message::TaskInput(text) => {
                 self.add_shortcut.task = text;
@@ -128,6 +139,9 @@ impl Page {
             Message::KeyEditing(id, enable) => {
                 if enable {
                     self.add_shortcut.editing = Some(id);
+                    // WMDE: the release of the last combination's modifiers comes after its
+                    // edit has ended, so they would be added to the next one.
+                    self.add_shortcut.binding = Binding::default();
                     return keyboard_shortcuts_inhibit::inhibit_shortcuts(true).discard();
                 } else if self.add_shortcut.editing == Some(id) {
                     self.add_shortcut.editing = None;
@@ -845,4 +859,74 @@ fn shortcuts() -> Section<crate::pages::Message> {
                 .apply(Element::from)
                 .map(crate::pages::Message::CustomShortcuts)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::common::Model;
+    use super::*;
+
+    /// A page whose config is not the user's.
+    fn page() -> Page {
+        let dir = std::env::temp_dir().join("wmde-settings-custom-shortcuts-test");
+        Page {
+            entity: page::Entity::null(),
+            model: Model {
+                entity: page::Entity::null(),
+                add_keybindings_button_id: widget::Id::unique(),
+                defaults: Shortcuts::default(),
+                editing: None,
+                replace_dialog: None,
+                shortcut_models: Slab::new(),
+                shortcut_context: None,
+                shortcut_title: String::new(),
+                config: cosmic::cosmic_config::Config::with_custom_path("shortcuts", 1, dir)
+                    .unwrap(),
+                custom: true,
+                actions: bindings,
+            },
+            add_shortcut: AddShortcut::default(),
+            replace_dialog: Vec::new(),
+            task_id: widget::Id::unique(),
+            name_id: widget::Id::unique(),
+        }
+    }
+
+    fn press(page: &mut Page, keycode: u32, key: Named, modifiers: Modifiers) {
+        let location = Location::Standard;
+        _ = page.update(Message::KeyPressed(
+            keycode,
+            Key::Named(key),
+            location,
+            modifiers,
+        ));
+        _ = page.update(Message::KeyReleased(keycode, Key::Named(key), location));
+    }
+
+    /// Without a name and a command, so that nothing is saved.
+    fn page_with_super_f10() -> Page {
+        let mut page = page();
+        page.add_shortcut.enable();
+        _ = page.update(Message::KeyEditing(0, true));
+        _ = page.update(Message::ModifiersChanged(Modifiers::LOGO));
+        press(&mut page, 68, Named::F10, Modifiers::LOGO);
+        _ = page.update(Message::KeyEditing(0, false));
+        page
+    }
+
+    #[test]
+    fn keys_released_after_the_edit_are_ignored() {
+        let mut page = page_with_super_f10();
+        _ = page.update(Message::ModifiersChanged(Modifiers::empty()));
+        press(&mut page, 63, Named::F5, Modifiers::empty());
+        assert_eq!(page.add_shortcut.keys[0].0, "Super+F10");
+    }
+
+    #[test]
+    fn an_edit_starts_without_the_last_modifiers() {
+        let mut page = page_with_super_f10();
+        _ = page.update(Message::KeyEditing(0, true));
+        press(&mut page, 63, Named::F5, Modifiers::empty());
+        assert_eq!(page.add_shortcut.keys[0].0, "F5");
+    }
 }
