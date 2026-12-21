@@ -1641,3 +1641,13 @@ titlebar-backdrop = Wallpaper under window title bars
 sound-alerts-volume-change = Volume change
 sound-alerts-notification = Notifications
 sound-alerts-preview = Listen
+
+## WMDE: listening to the inputs, a sub-page of the Sound page
+
+sound-listening = Listening
+    .listen = Listen to this input
+    .output = Playback device
+    .default-output = Default output device
+    .absent = { $device } (disconnected)
+    .failed = Could not start listening to this input
+    .none = No input devices

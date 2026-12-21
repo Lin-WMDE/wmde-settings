@@ -3,6 +3,8 @@
 
 pub mod applications;
 pub mod device_profiles;
+/// WMDE: listening to the inputs.
+pub mod listening;
 
 use cosmic::iced::{self, Alignment, Length, window};
 use cosmic::widget::space::horizontal as horizontal_space;
@@ -84,6 +86,7 @@ pub struct Page {
     entity: page::Entity,
     applications: page::Entity,
     device_profiles: page::Entity,
+    listening: page::Entity,
     client: Option<audio_client::Client>,
     model: model::Model,
     sound_config: Option<Config>,
@@ -106,6 +109,7 @@ impl Default for Page {
             entity: page::Entity::default(),
             applications: page::Entity::default(),
             device_profiles: page::Entity::default(),
+            listening: page::Entity::default(),
             client: None,
             model: model::Model {
                 text: model::Text {
@@ -185,6 +189,7 @@ impl page::Page<crate::pages::Message> for Page {
             sections.insert(input()),
             sections.insert(alerts()),
             sections.insert(applications()),
+            sections.insert(listening()),
             sections.insert(device_profiles()),
         ])
     }
@@ -215,6 +220,7 @@ impl page::Page<crate::pages::Message> for Page {
             entity: self.entity,
             applications: self.applications,
             device_profiles: self.device_profiles,
+            listening: self.listening,
             ..Page::default()
         };
 
@@ -228,9 +234,11 @@ impl page::AutoBind<crate::pages::Message> for Page {
     ) -> page::Insert<crate::pages::Message> {
         let id = page.sub_page_with_id::<device_profiles::Page>();
         let applications_id = page.sub_page_with_id::<applications::Page>();
+        let listening_id = page.sub_page_with_id::<listening::Page>();
         let model = page.model.page_mut::<Page>().unwrap();
         model.device_profiles = id;
         model.applications = applications_id;
+        model.listening = listening_id;
         page
     }
 }
@@ -799,6 +807,24 @@ fn device_profiles() -> Section<crate::pages::Message> {
                 .add(crate::widget::go_next_item(
                     &descriptions[button_txt],
                     crate::pages::Message::Page(page.device_profiles),
+                ))
+                .into()
+        })
+}
+
+/// WMDE: a section for opening the sub-page of listening to the inputs.
+fn listening() -> Section<crate::pages::Message> {
+    crate::slab!(descriptions {
+        button_txt = fl!("sound-listening");
+    });
+
+    Section::default()
+        .descriptions(descriptions)
+        .view::<Page>(move |_binder, page, section| {
+            settings::section()
+                .add(crate::widget::go_next_item(
+                    &section.descriptions[button_txt],
+                    crate::pages::Message::Page(page.listening),
                 ))
                 .into()
         })

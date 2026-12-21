@@ -865,6 +865,14 @@ impl cosmic::Application for SettingsApp {
                     }
                 }
 
+                // WMDE: listening to the inputs.
+                #[cfg(feature = "page-sound")]
+                crate::pages::Message::SoundListening(message) => {
+                    if let Some(page) = self.pages.page_mut::<sound::listening::Page>() {
+                        return page.update(message).map(Into::into);
+                    }
+                }
+
                 crate::pages::Message::StartupApps(message) => {
                     if let Some(page) = self.pages.page_mut::<applications::startup_apps::Page>() {
                         return page.update(message).map(Into::into);

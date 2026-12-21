@@ -1483,3 +1483,13 @@ titlebar-backdrop = Шпалери під заголовками вікон
 sound-alerts-volume-change = Зміна гучності
 sound-alerts-notification = Сповіщення
 sound-alerts-preview = Прослухати
+
+## WMDE: прослуховування входів, підсторінка сторінки «Звук»
+
+sound-listening = Прослуховування
+    .listen = Прослуховувати цей вхід
+    .output = Відтворювати через
+    .default-output = Типовий пристрій виведення
+    .absent = { $device } (відʼєднано)
+    .failed = Не вдалося ввімкнути прослуховування
+    .none = Немає пристроїв введення
