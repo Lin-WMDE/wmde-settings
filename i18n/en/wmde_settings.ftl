@@ -706,8 +706,6 @@ sound-applications = Applications
 
 # No speaker, headphones, or microphone plugged into sound card port
 sound-device-port-unplugged = Unplugged
-sound-hd-audio = HD Audio
-sound-usb-audio = USB Audio
 
 # Profiles for sound card devices
 sound-device-profiles = Device profiles

@@ -82,7 +82,6 @@ connecting = Connexion…
 color-picker = Selector de color
 interface-font = Polissa sistèma
 import = Importar
-sound-usb-audio = Àudio USB
 all = Tot
 export = Exportar
 wifi = Wi-Fi

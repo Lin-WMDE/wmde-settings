@@ -448,8 +448,6 @@ battery = Aẓru
         }
 power = Tazmert d uẓru
 sound-device-profiles = Imuɣna n yibenk
-sound-usb-audio = Imesli USB
-sound-hd-audio = Imesli HD
 amplification = Asedfu
     .desc = Ad yesireg ableɣ alama d 150%
 sound-input = Anekcam

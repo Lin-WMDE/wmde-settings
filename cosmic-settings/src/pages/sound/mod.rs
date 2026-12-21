@@ -111,13 +111,7 @@ impl Default for Page {
             device_profiles: page::Entity::default(),
             listening: page::Entity::default(),
             client: None,
-            model: model::Model {
-                text: model::Text {
-                    hd_audio: fl!("sound-hd-audio"),
-                    usb_audio: fl!("sound-usb-audio"),
-                },
-                ..model::Model::default()
-            },
+            model: model::Model::default(),
             sound_config: None,
             applied_sink_volume: Arc::new(AtomicU32::new(0)),
             applied_sink_volume_balance: Arc::new(AtomicU32::new(0)),
@@ -256,13 +250,7 @@ impl Page {
             Message::Model(cosmic_settings_sound::Message::Client(client)) => {
                 if let Some(client) = Arc::into_inner(client) {
                     self.client = Some(client);
-                    self.model = model::Model {
-                        text: model::Text {
-                            hd_audio: fl!("sound-hd-audio"),
-                            usb_audio: fl!("sound-usb-audio"),
-                        },
-                        ..model::Model::default()
-                    };
+                    self.model = model::Model::default();
                 }
             }
 

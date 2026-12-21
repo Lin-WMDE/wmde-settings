@@ -29,7 +29,6 @@ pub struct Model {
     pub active_source: ActiveNode,
     pub default_sink: Option<NodeId>,
     pub default_source: Option<NodeId>,
-    pub text: Text,
 }
 
 #[derive(Clone, Debug)]
@@ -85,12 +84,6 @@ pub struct InputPort {
     pub device: DeviceId,
     pub card_profile_device: u32,
     pub index: u32,
-}
-
-#[derive(Debug, Default)]
-pub struct Text {
-    pub hd_audio: String,
-    pub usb_audio: String,
 }
 
 #[derive(Debug, Default)]
@@ -544,13 +537,13 @@ impl Model {
             })
     }
 
+    /// WMDE: shortens a name and leaves the rest as the server gives it, so that a device has
+    /// one name here and in the sound applet, which does the same.
     pub fn translate(&self, description: &str) -> String {
         description
             .replace("High Definition", "HD")
             .replace("DisplayPort", "DP")
             .replace("Controller", "")
-            .replace("HD Audio", &self.text.hd_audio)
-            .replace("USB Audio", &self.text.usb_audio)
     }
 
     fn update_device_names(&mut self, device_id: DeviceId, route: &RouteInfo) {
@@ -822,7 +815,6 @@ mod tests {
         const USB: &str = "USB Audio Device";
         for is_sink in [true, false] {
             let mut model = Model::default();
-            model.text.usb_audio = "USB Audio".into();
             for (id, profile, description, label) in [
                 (1, "", USB, "10- USB Audio Device"),
                 (2, "Analog Output", "Loopback", "2- Loopback"),
@@ -855,6 +847,19 @@ mod tests {
                 let rows: Vec<&str> = inputs.iter().map(|input| input.label.as_str()).collect();
                 assert_eq!(rows, order);
             }
+        }
+    }
+
+    #[test]
+    fn a_device_is_named_as_the_server_names_it() {
+        let mut model = Model::default();
+        for (id, name) in [(1, "USB Audio Device"), (2, "HD Audio Generic")] {
+            model.update(loose(id, true, "", name, name));
+            model.update(loose(id + 10, false, "", name, name));
+        }
+        let rows = ["HD Audio Generic", "USB Audio Device"];
+        for nodes in [&model.sinks, &model.sources] {
+            assert!(nodes.sorted_display.iter().map(|row| &**row).eq(rows));
         }
     }
 

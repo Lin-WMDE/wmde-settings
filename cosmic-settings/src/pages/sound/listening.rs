@@ -100,13 +100,7 @@ impl Page {
             }
 
             Message::Model(cosmic_settings_sound::Message::Client(_)) => {
-                self.model = model::Model {
-                    text: model::Text {
-                        hd_audio: fl!("sound-hd-audio"),
-                        usb_audio: fl!("sound-usb-audio"),
-                    },
-                    ..model::Model::default()
-                };
+                self.model = model::Model::default();
             }
 
             Message::Toggle(input, enabled) => {
