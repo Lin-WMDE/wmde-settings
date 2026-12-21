@@ -1477,3 +1477,9 @@ printers-error =
 
 titlebar-backdrop = Шпалери під заголовками вікон
     .desc = Заголовок активного вікна показує розмиті шпалери робочого столу
+
+## WMDE: звуки подій у розділі «Попередження» сторінки «Звук»
+
+sound-alerts-volume-change = Зміна гучності
+sound-alerts-notification = Сповіщення
+sound-alerts-preview = Прослухати

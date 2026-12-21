@@ -1635,3 +1635,9 @@ printers-error =
 
 titlebar-backdrop = Wallpaper under window title bars
     .desc = The title bar of the active window shows the blurred desktop wallpaper
+
+## WMDE: event sounds in the alerts section of the Sound page
+
+sound-alerts-volume-change = Volume change
+sound-alerts-notification = Notifications
+sound-alerts-preview = Listen

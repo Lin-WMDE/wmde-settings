@@ -9,7 +9,10 @@ use cosmic::widget::space::horizontal as horizontal_space;
 use cosmic::widget::{self, settings};
 use cosmic::{Apply, Element, Task, surface};
 use cosmic_config::{Config, ConfigGet, ConfigSet};
-use cosmic_settings_audio_client::{self as audio_client, Client, CosmicAudioProxy};
+use cosmic_settings_audio_client::{
+    self as audio_client, ALERT_VOLUME_DEFAULT, ALERT_VOLUME_KEY, Client, CosmicAudioProxy,
+    EventSound, SoundEvent,
+};
 use cosmic_settings_page::{self as page, Section, section};
 use cosmic_settings_sound::model;
 use futures::executor::block_on;
@@ -21,6 +24,9 @@ use std::time::Duration;
 const AUDIO_CONFIG: &str = "fun.wmde.Audio";
 const AMPLIFICATION_SINK: &str = "amplification_sink";
 const AMPLIFICATION_SOURCE: &str = "amplification_source";
+
+/// WMDE: the events with a sound of their own, in the order of the alerts section.
+const SOUND_EVENTS: [SoundEvent; 2] = [SoundEvent::VolumeChange, SoundEvent::Notification];
 
 #[derive(Clone, Debug)]
 pub enum Message {
@@ -48,6 +54,18 @@ pub enum Message {
     ToggleOverAmplificationSink(bool),
     /// Toggle amplification for sink
     ToggleOverAmplificationSource(bool),
+    /// WMDE: the event sound volume slider moved.
+    SetAlertVolume(u32),
+    /// WMDE: the event sound volume slider was let go; the volume change sound plays.
+    AlertVolumeReleased,
+    /// WMDE: an event sound switched on or off.
+    ToggleEventSound(SoundEvent, bool),
+    /// WMDE: a sound chosen for an event, by its position in the event's list.
+    SetEventSound(SoundEvent, usize),
+    /// WMDE: listen to the sound chosen for an event.
+    PreviewEventSound(SoundEvent),
+    /// WMDE: the sounds of the sound theme, from the audio server.
+    SoundNames(Vec<String>),
 }
 
 impl From<Message> for crate::pages::Message {
@@ -74,6 +92,12 @@ pub struct Page {
     applied_source_volume: Arc<AtomicU32>,
     amplification_sink: bool,
     amplification_source: bool,
+    /// WMDE: the event sound volume, in percent of the output volume.
+    alert_volume: u32,
+    /// WMDE: switch and sound of each of `SOUND_EVENTS`, in that order.
+    event_sounds: [EventSound; 2],
+    /// WMDE: the sounds of the sound theme to choose from.
+    sound_names: Vec<String>,
 }
 
 impl Default for Page {
@@ -96,6 +120,9 @@ impl Default for Page {
             applied_source_volume: Arc::new(AtomicU32::new(0)),
             amplification_sink: false,
             amplification_source: false,
+            alert_volume: ALERT_VOLUME_DEFAULT,
+            event_sounds: SOUND_EVENTS.map(SoundEvent::default_sound),
+            sound_names: Vec::new(),
         }
     }
 }
@@ -107,6 +134,16 @@ impl page::Page<crate::pages::Message> for Page {
                 self.amplification_sink = config.get::<bool>(AMPLIFICATION_SINK).unwrap_or(true);
                 self.amplification_source =
                     config.get::<bool>(AMPLIFICATION_SOURCE).unwrap_or(false);
+                // WMDE: event sounds; without a key the audio server's default holds.
+                self.alert_volume = config
+                    .get::<u32>(ALERT_VOLUME_KEY)
+                    .unwrap_or(ALERT_VOLUME_DEFAULT)
+                    .min(100);
+                self.event_sounds = SOUND_EVENTS.map(|event| {
+                    config
+                        .get::<EventSound>(event.config_key())
+                        .unwrap_or_else(|_| event.default_sound())
+                });
                 self.sound_config = Some(config);
             }
             Err(why) => {
@@ -115,7 +152,28 @@ impl page::Page<crate::pages::Message> for Page {
                 self.amplification_source = false;
             }
         }
-        Task::none()
+
+        // WMDE: the list of sounds comes from the audio server, which knows the theme.
+        cosmic::Task::future(async {
+            let names = match audio_client::connect().await {
+                Ok(mut client) => match client.conn.sound_names().await {
+                    Ok(Ok(sounds)) => sounds.names,
+                    Ok(Err(why)) => {
+                        tracing::error!(?why, "audio server refused the sound names");
+                        Vec::new()
+                    }
+                    Err(why) => {
+                        tracing::error!(?why, "failed to ask for the sound names");
+                        Vec::new()
+                    }
+                },
+                Err(why) => {
+                    tracing::error!(?why, "failed to connect to the audio server");
+                    Vec::new()
+                }
+            };
+            Message::SoundNames(names).into()
+        })
     }
 
     fn content(
@@ -125,6 +183,7 @@ impl page::Page<crate::pages::Message> for Page {
         Some(vec![
             sections.insert(output()),
             sections.insert(input()),
+            sections.insert(alerts()),
             sections.insert(applications()),
             sections.insert(device_profiles()),
         ])
@@ -319,10 +378,198 @@ impl Page {
                     tracing::error!(?why, "Failed to save over amplification setting");
                 }
             }
+
+            Message::SetAlertVolume(volume) => {
+                self.alert_volume = volume;
+                if let Some(config) = &self.sound_config
+                    && let Err(why) = config.set(ALERT_VOLUME_KEY, volume)
+                {
+                    tracing::error!(?why, "failed to save the event sound volume");
+                }
+            }
+
+            Message::AlertVolumeReleased => {
+                return preview(self.event_sound(SoundEvent::VolumeChange).sound.clone());
+            }
+
+            Message::ToggleEventSound(event, enabled) => {
+                self.event_sound_mut(event).enabled = enabled;
+                self.save_event_sound(event);
+            }
+
+            Message::SetEventSound(event, position) => {
+                if let Some(sound) = self.sound_choices(event).into_iter().nth(position) {
+                    self.event_sound_mut(event).sound = sound.clone();
+                    self.save_event_sound(event);
+                    return preview(sound);
+                }
+            }
+
+            Message::PreviewEventSound(event) => {
+                return preview(self.event_sound(event).sound.clone());
+            }
+
+            Message::SoundNames(names) => {
+                self.sound_names = names;
+            }
         }
 
         Task::none()
     }
+}
+
+impl Page {
+    /// WMDE: switch and sound of an event.
+    fn event_sound(&self, event: SoundEvent) -> &EventSound {
+        &self.event_sounds[sound_event_index(event)]
+    }
+
+    fn event_sound_mut(&mut self, event: SoundEvent) -> &mut EventSound {
+        &mut self.event_sounds[sound_event_index(event)]
+    }
+
+    fn save_event_sound(&self, event: SoundEvent) {
+        if let Some(config) = &self.sound_config
+            && let Err(why) = config.set(event.config_key(), self.event_sound(event).clone())
+        {
+            tracing::error!(?why, ?event, "failed to save the event sound");
+        }
+    }
+
+    /// WMDE: what the sound of an event can be: the theme's sounds, and the event's
+    /// current sound when the theme lacks it, such as a file chosen by hand.
+    fn sound_choices(&self, event: SoundEvent) -> Vec<String> {
+        let current = &self.event_sound(event).sound;
+        let mut choices = self.sound_names.clone();
+        if !choices.contains(current) {
+            choices.push(current.clone());
+        }
+        choices
+    }
+}
+
+fn sound_event_index(event: SoundEvent) -> usize {
+    SOUND_EVENTS
+        .iter()
+        .position(|&known| known == event)
+        .unwrap_or_default()
+}
+
+/// WMDE: a sound name or a file as the list shows it: the file name without its extension,
+/// dashes as spaces, the first letter capital. Theme names are not translated.
+fn sound_label(sound: &str) -> String {
+    let stem = std::path::Path::new(sound)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(sound)
+        .replace('-', " ");
+    let mut chars = stem.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// WMDE: play a sound for listening, through a connection of its own.
+fn preview(sound: String) -> Task<crate::app::Message> {
+    cosmic::Task::future(async move {
+        match audio_client::connect().await {
+            Ok(mut client) => {
+                if let Ok(Err(why)) = client.conn.preview_sound(sound).await {
+                    tracing::error!(?why, "audio server refused to play the sound");
+                }
+            }
+            Err(why) => tracing::error!(?why, "failed to connect to the audio server"),
+        }
+    })
+    .discard()
+}
+
+/// WMDE: the alerts section: the event sound volume, and per event a switch and a sound
+/// to choose and listen to.
+fn alerts() -> Section<crate::pages::Message> {
+    crate::slab!(descriptions {
+        volume = fl!("sound-alerts", "volume");
+        volume_change = fl!("sound-alerts-volume-change");
+        notification = fl!("sound-alerts-notification");
+        listen = fl!("sound-alerts-preview");
+    });
+
+    Section::default()
+        .title(fl!("sound-alerts"))
+        .descriptions(descriptions)
+        .view::<Page>(move |_binder, page, section| {
+            let descriptions = &section.descriptions;
+
+            let slider = widget::slider(0..=100, page.alert_volume, |change| {
+                Message::SetAlertVolume(change).into()
+            })
+            .on_release(Message::AlertVolumeReleased.into())
+            .width(Length::Fill)
+            .apply(widget::container)
+            .max_width(250.);
+
+            let volume_control = widget::row::with_capacity(3)
+                .align_y(Alignment::Center)
+                .push(
+                    widget::text::body(page.alert_volume.to_string())
+                        .width(Length::Fixed(22.0))
+                        .align_x(Alignment::Center),
+                )
+                .push(horizontal_space().width(8.))
+                .push(slider);
+
+            let mut controls = settings::section().title(&section.title).add(
+                settings::item::builder(&*descriptions[volume])
+                    .flex_control(volume_control)
+                    .align_items(Alignment::Center),
+            );
+
+            for (event, label) in [
+                (SoundEvent::VolumeChange, volume_change),
+                (SoundEvent::Notification, notification),
+            ] {
+                let current = page.event_sound(event);
+                let choices = page.sound_choices(event);
+                let selected = choices.iter().position(|name| *name == current.sound);
+                let labels: Vec<String> = choices.iter().map(|name| sound_label(name)).collect();
+
+                let sounds = widget::dropdown::popup_dropdown(
+                    labels,
+                    selected,
+                    move |position| Message::SetEventSound(event, position),
+                    window::Id::RESERVED,
+                    Message::Surface,
+                    crate::Message::from,
+                )
+                .apply(Element::from)
+                .map(crate::pages::Message::from);
+
+                let control = widget::row::with_capacity(4)
+                    .align_y(Alignment::Center)
+                    .spacing(8)
+                    .push(sounds)
+                    .push(widget::tooltip(
+                        widget::button::icon(widget::icon::from_name(
+                            "media-playback-start-symbolic",
+                        ))
+                        .on_press(Message::PreviewEventSound(event).into()),
+                        widget::text::body(&*descriptions[listen]),
+                        widget::tooltip::Position::Top,
+                    ))
+                    .push(widget::toggler(current.enabled).on_toggle(move |enabled| {
+                        Message::ToggleEventSound(event, enabled).into()
+                    }));
+
+                controls = controls.add(
+                    settings::item::builder(&*descriptions[label])
+                        .flex_control(control)
+                        .align_items(Alignment::Center),
+                );
+            }
+
+            Element::from(controls)
+        })
 }
 
 fn input() -> Section<crate::pages::Message> {
@@ -574,19 +821,3 @@ fn applications() -> Section<crate::pages::Message> {
                 .into()
         })
 }
-
-// fn alerts() -> Section<crate::pages::Message> {
-//     let mut descriptions = Slab::new();
-//     let volume = descriptions.insert(fl!("sound-alerts", "volume"));
-//     let sound = descriptions.insert(fl!("sound-alerts", "sound"));
-
-//     Section::default()
-//         .title(fl!("sound-alerts"))
-//         .descriptions(descriptions)
-//         .view::<Page>(move |_binder, _page, section| {
-//             settings::section().title(&section.title)
-//                 .add(settings::item(&section.descriptions[volume], text::body("TODO")))
-//                 .add(settings::item(&section.descriptions[sound], text::body("TODO")))
-//                 .into()
-//         })
-// }
