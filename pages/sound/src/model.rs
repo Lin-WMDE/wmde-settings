@@ -19,6 +19,8 @@ pub struct Model {
     pub device_profiles: IntMap<DeviceId, Vec<ProfileInfo>>,
     pub device_profiles_active: IntMap<DeviceId, ProfileInfo>,
     pub device_routes: IntMap<DeviceId, Vec<RouteInfo>>,
+    /// WMDE: the routes in use on each device, at most one per node of it.
+    pub active_routes: IntMap<DeviceId, Vec<RouteInfo>>,
     pub node_devices: IntMap<NodeId, Option<u32>>,
     pub playback: Vec<Playback>,
     pub sinks: Nodes,
@@ -65,6 +67,24 @@ impl Playback {
     pub fn selected_sink(&self, default_sink: Option<NodeId>) -> Option<NodeId> {
         self.sink_id.or(default_sink)
     }
+}
+
+/// WMDE: an input to choose. The jacks of a card are routes of one node, of which one is in use
+/// at a time, so a microphone and the line in are two inputs of the same node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Input {
+    pub label: String,
+    pub node: NodeId,
+    /// The route to set for it; `None` when no route names the node.
+    pub route: Option<InputPort>,
+}
+
+/// WMDE: a route as `SetRoute` takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputPort {
+    pub device: DeviceId,
+    pub card_profile_device: u32,
+    pub index: u32,
 }
 
 #[derive(Debug, Default)]
@@ -377,8 +397,12 @@ impl Model {
                 }
             }
 
-            audio_client::Event::ActiveRoute(device_id, _index, route) => {
+            audio_client::Event::ActiveRoute(device_id, index, route) => {
                 self.update_device_names(device_id, &route);
+                // WMDE: the server sends the whole list again on a change, from index 0.
+                let routes = self.active_routes.entry(device_id).or_default();
+                routes.truncate(index as usize);
+                routes.push(route);
             }
 
             audio_client::Event::Route(device_id, index, route) => {
@@ -433,6 +457,72 @@ impl Model {
 
             _ => (),
         }
+    }
+
+    /// WMDE: the inputs to choose from, sorted by label: every jack something can be plugged
+    /// into, except those known to be empty, and the nodes without jacks.
+    pub fn inputs(&self) -> Vec<Input> {
+        let mut inputs = Vec::new();
+        for (pos, &node) in self.sources.id.iter().enumerate() {
+            let port = self.sources.devices[pos].zip(self.sources.card_profile_device[pos]);
+            let before = inputs.len();
+            if let Some((device, card_profile_device)) = port {
+                let routes = self.device_routes.get(device).into_iter().flatten();
+                inputs.extend(
+                    routes
+                        .filter(|route| {
+                            !route.is_sink
+                                && route.devices.contains(&card_profile_device)
+                                && !matches!(route.availability, Availability::No)
+                        })
+                        .map(|route| Input {
+                            label: node_name(
+                                &self.translate(&route.description),
+                                &self.sources.description[pos],
+                            )
+                            .to_string(),
+                            node,
+                            route: Some(InputPort {
+                                device,
+                                card_profile_device,
+                                index: route.index,
+                            }),
+                        }),
+                );
+            }
+            if inputs.len() == before {
+                inputs.push(Input {
+                    label: self.sources.display[pos].to_string(),
+                    node,
+                    route: None,
+                });
+            }
+        }
+        inputs.sort_by(|a, b| a.label.cmp(&b.label).then(a.node.cmp(&b.node)));
+        inputs
+    }
+
+    /// WMDE: the position in `inputs` of the default source, on the jack it is using.
+    pub fn active_input(&self, inputs: &[Input]) -> Option<usize> {
+        let node = self.default_source?;
+        inputs
+            .iter()
+            .position(|input| {
+                input.node == node && input.route.is_none_or(|port| self.is_active(port))
+            })
+            .or_else(|| inputs.iter().position(|input| input.node == node))
+    }
+
+    fn is_active(&self, port: InputPort) -> bool {
+        self.active_routes
+            .get(port.device)
+            .into_iter()
+            .flatten()
+            .any(|route| {
+                !route.is_sink
+                    && route.device == port.card_profile_device
+                    && route.index == port.index
+            })
     }
 
     pub fn translate(&self, description: &str) -> String {
@@ -668,6 +758,79 @@ mod tests {
             node(1, false, 0),
         ]);
         assert_eq!(one_left.1, ["Port - 2- Card"]);
+    }
+
+    fn jack(index: u32, name: &str, availability: Availability) -> RouteInfo {
+        RouteInfo {
+            index,
+            description: name.into(),
+            devices: vec![0],
+            availability,
+            ..RouteInfo::default()
+        }
+    }
+
+    /// A card with a microphone jack, an empty one and a line in, all of one node.
+    fn card() -> Model {
+        let mut model = Model::default();
+        let jacks = [
+            jack(5, "Mic", Availability::Unknown),
+            jack(6, "Front mic", Availability::No),
+            jack(7, "Line in", Availability::Yes),
+        ];
+        for (at, jack) in jacks.into_iter().enumerate() {
+            model.update(Event::Route(CARD, at as u32, jack));
+        }
+        model.update(node(1, false, 0));
+        model.update(Event::DefaultSource(1));
+        model
+    }
+
+    #[test]
+    fn every_jack_that_may_be_in_use_is_an_input() {
+        let inputs = card().inputs();
+        let shown: Vec<_> = inputs
+            .iter()
+            .map(|input| (input.label.as_str(), input.route.map(|port| port.index)))
+            .collect();
+        assert_eq!(
+            shown,
+            [("Line in - 2- Card", Some(7)), ("Mic - 2- Card", Some(5))]
+        );
+    }
+
+    #[test]
+    fn the_active_input_is_the_jack_in_use() {
+        let mut model = card();
+        let inputs = model.inputs();
+        // No active route known yet: the node is right, the jack a guess.
+        assert_eq!(model.active_input(&inputs), Some(0));
+
+        model.update(Event::ActiveRoute(
+            CARD,
+            0,
+            jack(5, "Mic", Availability::Unknown),
+        ));
+        assert_eq!(model.active_input(&inputs), Some(1));
+
+        model.update(Event::ActiveRoute(
+            CARD,
+            0,
+            jack(7, "Line in", Availability::Yes),
+        ));
+        assert_eq!(model.active_input(&inputs), Some(0));
+    }
+
+    #[test]
+    fn a_node_without_jacks_is_one_input() {
+        let mut model = Model::default();
+        model.update(node(1, false, 0));
+        model.update(Event::DefaultSource(1));
+        let inputs = model.inputs();
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0].label, "Pro - 2- Card");
+        assert_eq!(inputs[0].route, None);
+        assert_eq!(model.active_input(&inputs), Some(0));
     }
 
     #[test]

@@ -283,13 +283,20 @@ impl Page {
                 }
             }
 
+            // WMDE: a jack is chosen, which is a node and a route of its card.
             Message::SetDefaultSource(pos) => {
-                if let Some(&pos) = self.model.sources.sorted_index.get(pos)
-                    && let Some(&node_id) = self.model.sources.id.get(pos as usize)
+                if let Some(input) = self.model.inputs().get(pos)
                     && let Some(client) = self.client.as_mut()
                 {
                     block_on(async {
-                        _ = client.conn.set_default(node_id, true).await;
+                        _ = client.conn.set_default(input.node, true).await;
+                        // After the default, which may set a route of its own choice.
+                        if let Some(port) = input.route {
+                            _ = client
+                                .conn
+                                .set_route(port.device, port.card_profile_device, port.index, true)
+                                .await;
+                        }
                     });
                 }
             }
@@ -638,9 +645,12 @@ fn input() -> Section<crate::pages::Message> {
                 )
                 .push(horizontal_space().width(8.))
                 .push(slider);
+            let inputs = page.model.inputs();
+            let active = page.model.active_input(&inputs);
+            let labels: Vec<String> = inputs.into_iter().map(|input| input.label).collect();
             let devices = widget::dropdown::popup_dropdown(
-                &page.model.sources.sorted_display,
-                page.model.sources.active(),
+                labels,
+                active,
                 Message::SetDefaultSource,
                 window::Id::RESERVED,
                 Message::Surface,
