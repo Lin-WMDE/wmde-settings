@@ -252,6 +252,12 @@ impl Page {
 
                 let meta = &mut mime_apps.apps[category_id];
 
+                // WMDE: also when the same terminal is chosen again, for a choice made before
+                // the list was written here.
+                if category == Category::Terminal {
+                    super::xdg_terminals::set_default(&meta.app_ids[id]);
+                }
+
                 if meta.selected.is_none_or(|selected| selected != id) {
                     meta.selected = Some(id);
                     let appid = &meta.app_ids[id];

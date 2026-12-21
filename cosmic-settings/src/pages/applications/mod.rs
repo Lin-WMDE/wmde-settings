@@ -4,6 +4,10 @@
 #[cfg(feature = "page-default-apps")]
 pub mod default_apps;
 
+// WMDE: the default terminal of programs outside the stack.
+#[cfg(feature = "page-default-apps")]
+mod xdg_terminals;
+
 pub mod startup_apps;
 
 // WMDE: install programs and system parts in one click.
