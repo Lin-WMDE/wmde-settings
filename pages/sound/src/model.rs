@@ -311,31 +311,26 @@ impl Model {
                             self.sources.id.len() - 1
                         };
 
-                    if let Some(name) = node.device_id.zip(node.card_profile_device).map_or_else(
-                        || {
-                            Some(node_name(
-                                &node.device_profile_description,
-                                &self.sources.description[pos],
-                            ))
+                    // WMDE: only an input whose every route is unavailable is unplugged; one no
+                    // route names is listed under the name of its profile.
+                    let route = node.device_id.zip(node.card_profile_device).map(
+                        |(device_id, card_profile_device)| {
+                            input_route(self.device_routes.get(device_id), card_profile_device)
                         },
-                        |(device_id, node_card_profile_device)| {
-                            let routes = self.device_routes.get(device_id)?;
-                            for route in routes {
-                                if route.is_sink || matches!(route.availability, Availability::No) {
-                                    continue;
-                                }
+                    );
+                    let name = match route {
+                        Some(InputRoute::Unplugged) => None,
+                        Some(InputRoute::Route(route)) => Some(node_name(
+                            &self.translate(&route.description),
+                            &self.sources.description[pos],
+                        )),
+                        Some(InputRoute::Unnamed) | None => Some(node_name(
+                            &node.device_profile_description,
+                            &self.sources.description[pos],
+                        )),
+                    };
 
-                                if route.devices.contains(&node_card_profile_device) {
-                                    return Some(node_name(
-                                        &self.translate(&route.description),
-                                        &self.sources.description[pos],
-                                    ));
-                                }
-                            }
-
-                            None
-                        },
-                    ) {
+                    if let Some(name) = name {
                         self.sources.display[pos] = name;
                         self.sources.dropdown_sort();
                     } else {
@@ -567,4 +562,117 @@ fn node_name(route: &str, node: &str) -> Arc<str> {
 /// a server that sends none.
 fn shown_label<'a>(label: &'a str, description: &'a str) -> &'a str {
     if label.is_empty() { description } else { label }
+}
+
+/// WMDE: what the routes of its device say about an input.
+enum InputRoute<'a> {
+    /// An available route names the input: its name goes before the device's.
+    Route(&'a RouteInfo),
+    /// Routes name the input and none of them is available: nothing is plugged in.
+    Unplugged,
+    /// No route names the input: the Pro Audio profile, or a card without routes.
+    Unnamed,
+}
+
+fn input_route(routes: Option<&Vec<RouteInfo>>, card_profile_device: u32) -> InputRoute<'_> {
+    let mut found = InputRoute::Unnamed;
+    for route in routes.into_iter().flatten() {
+        if route.is_sink || !route.devices.contains(&card_profile_device) {
+            continue;
+        }
+        if !matches!(route.availability, Availability::No) {
+            return InputRoute::Route(route);
+        }
+        found = InputRoute::Unplugged;
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use audio_client::{Event, NodeInfo};
+
+    const CARD: u32 = 7;
+
+    fn node(id: u32, is_sink: bool, card_profile_device: u32) -> Event {
+        Event::Node(
+            id,
+            NodeInfo {
+                name: String::new(),
+                description: "Card".into(),
+                device_profile_description: "Pro".into(),
+                device_id: Some(CARD),
+                card_profile_device: Some(card_profile_device),
+                is_sink,
+                label: "2- Card".into(),
+            },
+        )
+    }
+
+    fn route(index: u32, devices: &[u32], is_sink: bool, availability: Availability) -> Event {
+        Event::Route(
+            CARD,
+            index,
+            RouteInfo {
+                description: "Port".into(),
+                devices: devices.to_vec(),
+                availability,
+                is_sink,
+                ..RouteInfo::default()
+            },
+        )
+    }
+
+    fn shown(events: impl IntoIterator<Item = Event>) -> (Vec<String>, Vec<String>) {
+        let mut model = Model::default();
+        for event in events {
+            model.update(event);
+        }
+        let names = |nodes: &[Arc<str>]| nodes.iter().map(|name| name.to_string()).collect();
+        (
+            names(&model.sinks.sorted_display),
+            names(&model.sources.sorted_display),
+        )
+    }
+
+    #[test]
+    fn nodes_no_route_names_are_listed_by_their_profile() {
+        let (sinks, sources) = shown([
+            route(0, &[3], false, Availability::Yes),
+            route(1, &[4], true, Availability::Yes),
+            node(1, false, 0),
+            node(2, true, 1),
+        ]);
+        assert_eq!(sources, ["Pro - 2- Card"]);
+        assert_eq!(sinks, ["Pro - 2- Card"]);
+    }
+
+    #[test]
+    fn a_card_without_routes_keeps_its_inputs() {
+        assert_eq!(shown([node(1, false, 0)]).1, ["Pro - 2- Card"]);
+    }
+
+    #[test]
+    fn an_input_is_unplugged_when_every_route_of_it_is() {
+        let gone = shown([
+            route(0, &[0], false, Availability::No),
+            route(1, &[0], false, Availability::No),
+            node(1, false, 0),
+        ]);
+        assert!(gone.1.is_empty());
+
+        let one_left = shown([
+            route(0, &[0], false, Availability::No),
+            route(1, &[0], false, Availability::Unknown),
+            node(1, false, 0),
+        ]);
+        assert_eq!(one_left.1, ["Port - 2- Card"]);
+    }
+
+    #[test]
+    fn an_output_route_says_nothing_about_an_input() {
+        let (_, sources) = shown([route(0, &[0], true, Availability::No), node(1, false, 0)]);
+        assert_eq!(sources, ["Pro - 2- Card"]);
+    }
 }
