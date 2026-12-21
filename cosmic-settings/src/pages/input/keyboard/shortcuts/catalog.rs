@@ -61,7 +61,7 @@ impl Entry {
 /// Reads the disk, so call it when a picker opens rather than on every view.
 #[must_use]
 pub fn load(locales: &[String]) -> Vec<Entry> {
-    let terminal = terminal_command();
+    let terminal = in_terminal();
     let mut entries = Vec::new();
 
     for app in load_applications(locales, false, None) {
@@ -103,7 +103,7 @@ pub fn load(locales: &[String]) -> Vec<Entry> {
     entries
 }
 
-/// The command that starts an application, wrapped for a terminal one.
+/// The command that starts an application; for a terminal one, `terminal` goes before it.
 fn launch_command(app: &DesktopEntryData, terminal: &str) -> Option<String> {
     let exec = strip_field_codes(app.exec.as_deref()?);
     if exec.is_empty() {
@@ -111,10 +111,23 @@ fn launch_command(app: &DesktopEntryData, terminal: &str) -> Option<String> {
     }
 
     Some(if app.terminal {
-        format!("{terminal} -e {exec}")
+        format!("{terminal} {exec}")
     } else {
         exec
     })
+}
+
+/// What runs the command after it in a terminal.
+///
+/// A shortcut keeps this for good, so it must not name a terminal: `xdg-terminal-exec` finds
+/// the default one when the key is pressed. Without it, the terminal of the moment.
+fn in_terminal() -> String {
+    const EXEC: &str = "xdg-terminal-exec";
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    if std::env::split_paths(&path).any(|dir| dir.join(EXEC).is_file()) {
+        return EXEC.to_owned();
+    }
+    format!("{} -e", terminal_command())
 }
 
 /// What the desktop opens when something asks for a terminal.
@@ -169,6 +182,27 @@ mod tests {
         // Only a whole token is a field code.
         assert_eq!(strip_field_codes("run %d100"), "run %d100");
         assert_eq!(strip_field_codes("run 100%"), "run 100%");
+    }
+
+    #[test]
+    fn only_a_terminal_application_is_run_in_a_terminal() {
+        let app = |terminal| DesktopEntryData {
+            exec: Some("htop --tree %U".to_string()),
+            terminal,
+            ..DesktopEntryData::default()
+        };
+        assert_eq!(
+            launch_command(&app(true), "xdg-terminal-exec").as_deref(),
+            Some("xdg-terminal-exec htop --tree")
+        );
+        assert_eq!(
+            launch_command(&app(true), "wmde-term -e").as_deref(),
+            Some("wmde-term -e htop --tree")
+        );
+        assert_eq!(
+            launch_command(&app(false), "xdg-terminal-exec").as_deref(),
+            Some("htop --tree")
+        );
     }
 
     #[test]
