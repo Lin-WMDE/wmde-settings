@@ -1201,4 +1201,20 @@ mod tests {
         change(&mut page, "screenshot", F7);
         assert_eq!(custom(&page, "Print"), Some(Action::Disable));
     }
+
+    #[test]
+    fn the_open_shortcut_can_be_removed() {
+        let mut page = page_with(
+            "wmde-settings-custom-shortcuts-drawer-test",
+            &[("Print", "screenshot")],
+            &[],
+        );
+        let (id, _) = page.model.shortcut_models.iter().next().unwrap();
+        _ = page.update(Message::Shortcut(ShortcutMessage::ShowShortcut(
+            id,
+            String::new(),
+        )));
+        _ = page.update(Message::Shortcut(ShortcutMessage::DeleteShortcut(id)));
+        assert!(page::Page::context_drawer(&page).is_none());
+    }
 }
