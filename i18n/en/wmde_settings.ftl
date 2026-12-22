@@ -1699,3 +1699,7 @@ media-key = Media key
     .hibernate = Hibernate
     .screen-lock = Screen Lock
     .eject = Eject
+
+## WMDE: bringing back the removed shortcuts of the system, on the Custom shortcuts page
+
+stock-shortcuts-restore = Default

@@ -868,7 +868,8 @@ fn shortcuts() -> Section<crate::pages::Message> {
             };
 
             let restore_stock = page.stock_disabled.then(|| {
-                widget::button::standard(fl!("reset-to-default")).on_press(Message::RestoreStock)
+                widget::button::standard(fl!("stock-shortcuts-restore"))
+                    .on_press(Message::RestoreStock)
             });
 
             let add_shortcut = widget::button::standard(fl!("custom-shortcuts", "add"))

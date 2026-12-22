@@ -1541,3 +1541,7 @@ media-key = Медіаклавіша
     .hibernate = Гібернація
     .screen-lock = Блокування екрана
     .eject = Виймання диска
+
+## WMDE: bringing back the removed shortcuts of the system, on the Custom shortcuts page
+
+stock-shortcuts-restore = Дефолт
