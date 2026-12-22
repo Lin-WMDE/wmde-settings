@@ -146,7 +146,6 @@ fn name(key: Keysym) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cosmic::iced::keyboard::key::NativeCode;
     use cosmic_settings_config::shortcuts::Modifiers;
     use std::str::FromStr;
 
@@ -169,17 +168,29 @@ mod tests {
             (172, "XF86HomePage"),
             (190, "XF86AudioMicMute"),
             (191, "XF86TouchpadToggle"),
+            (227, "XF86Display"),
+            (228, "XF86KbdLightOnOff"),
             (229, "XF86KbdBrightnessDown"),
             (230, "XF86KbdBrightnessUp"),
             (236, "XF86Battery"),
+            (248, "XF86AudioMicMute"),
         ] {
             let physical = conversion::physical_key(PhysicalKey::from_scancode(code));
             assert_eq!(pressed(physical).as_deref(), Some(name), "{code}");
         }
-        for (code, name) in [(228, "XF86KbdLightOnOff"), (248, "XF86AudioMicMute")] {
-            let physical = Physical::Unidentified(NativeCode::Xkb(code));
-            assert_eq!(pressed(physical).as_deref(), Some(name), "{code}");
-        }
+    }
+
+    #[test]
+    fn no_media_key_loses_its_scan_code() {
+        let media = |code: &u32| keysym_of_scancode(*code).is_some_and(is_media);
+        let lost: Vec<u32> = (1..=720)
+            .filter(media)
+            .filter(|code| {
+                let physical = conversion::physical_key(PhysicalKey::from_scancode(*code));
+                scancode(physical) != Some(*code)
+            })
+            .collect();
+        assert!(lost.is_empty(), "{lost:?}");
     }
 
     #[test]
