@@ -26,6 +26,8 @@ pub struct Page {
     model: super::Model,
     add_shortcut: AddShortcut,
     replace_dialog: Vec<(Binding, Action, String)>,
+    /// WMDE: a shortcut of the system is disabled, so there is something to bring back.
+    stock_disabled: bool,
     task_id: widget::Id,
     name_id: widget::Id,
 }
@@ -37,6 +39,7 @@ impl Default for Page {
             model: super::Model::default().custom().actions(bindings),
             add_shortcut: AddShortcut::default(),
             replace_dialog: Vec::new(),
+            stock_disabled: false,
             task_id: widget::Id::unique(),
             name_id: widget::Id::unique(),
         }
@@ -65,6 +68,8 @@ pub enum Message {
     ReplaceApply,
     /// Cancel a requested shortcut replace operation
     ReplaceCancel,
+    /// Bring back the disabled shortcuts of the system
+    RestoreStock,
     /// Emit a generic shortcut message
     Shortcut(ShortcutMessage),
     /// Open the add shortcut context drawer
@@ -238,7 +243,19 @@ impl Page {
                     self.add_shortcut.active = false;
                 }
 
-                return self.model.update(message);
+                let task = self.model.update(message);
+                self.stock_disabled = !self.disabled_stock().is_empty();
+                return task;
+            }
+
+            Message::RestoreStock => {
+                let mut custom = self.model.shortcuts_config();
+                for binding in self.disabled_stock() {
+                    custom.0.remove(&binding);
+                }
+                self.model.shortcuts_config_set(custom);
+                _ = self.model.on_enter();
+                self.stock_disabled = false;
             }
 
             Message::CatalogSearch(search) => {
@@ -615,6 +632,21 @@ impl Page {
         binding.description = Some(self.add_shortcut.name.clone());
         let new_action = Action::Spawn(self.add_shortcut.task.clone());
         self.model.config_add(new_action, binding);
+        self.stock_disabled = !self.disabled_stock().is_empty();
+    }
+
+    /// WMDE: the keys of the system's own custom shortcuts that the user has disabled. A key
+    /// taken by another shortcut is not one of them.
+    fn disabled_stock(&self) -> Vec<Binding> {
+        let custom = self.model.shortcuts_config();
+        let defaults = self.model.defaults.0.iter();
+        defaults
+            .filter(|(binding, action)| {
+                matches!(action, Action::Spawn(_))
+                    && custom.0.get(binding) == Some(&Action::Disable)
+            })
+            .map(|(binding, _)| binding.clone())
+            .collect()
     }
 }
 
@@ -703,6 +735,7 @@ impl page::Page<crate::pages::Message> for Page {
     fn on_enter(&mut self) -> Task<crate::pages::Message> {
         self.add_shortcut = Default::default();
         _ = self.model.on_enter();
+        self.stock_disabled = !self.disabled_stock().is_empty();
         Task::none()
     }
 
@@ -834,15 +867,24 @@ fn shortcuts() -> Section<crate::pages::Message> {
                 page.model.view().map(Message::Shortcut)
             };
 
+            let restore_stock = page.stock_disabled.then(|| {
+                widget::button::standard(fl!("reset-to-default")).on_press(Message::RestoreStock)
+            });
+
             let add_shortcut = widget::button::standard(fl!("custom-shortcuts", "add"))
-                .on_press(Message::ShortcutContext)
+                .on_press(Message::ShortcutContext);
+
+            let buttons = widget::row::with_capacity(2)
+                .push_maybe(restore_stock)
+                .push(add_shortcut)
+                .spacing(cosmic::theme::spacing().space_xs)
                 .apply(widget::container)
                 .width(Length::Fill)
                 .align_x(Alignment::End);
 
             widget::column::with_capacity(2)
                 .push(content)
-                .push(add_shortcut)
+                .push(buttons)
                 .spacing(24)
                 .apply(Element::from)
                 .map(crate::pages::Message::CustomShortcuts)
@@ -881,6 +923,7 @@ mod tests {
             },
             add_shortcut: AddShortcut::default(),
             replace_dialog: Vec::new(),
+            stock_disabled: false,
             task_id: widget::Id::unique(),
             name_id: widget::Id::unique(),
         }
@@ -1060,5 +1103,102 @@ mod tests {
             assert_eq!(rows(&page)[14], "Name");
             assert_eq!(rows(&page).len(), 27);
         }
+    }
+
+    fn custom(page: &Page, keys: &str) -> Option<Action> {
+        let binding = Binding::from_str(keys).unwrap();
+        page.model.shortcuts_config().0.get(&binding).cloned()
+    }
+
+    #[test]
+    fn disabled_stock_shortcuts_can_be_brought_back() {
+        let own = Some(Action::Spawn("own".into()));
+        let mut page = page_with(
+            "wmde-settings-custom-shortcuts-restore-test",
+            &[("Print", "screenshot"), ("XF86Calculator", "calculator")],
+            &[("Print", "own"), ("Super+F9", "other")],
+        );
+        let click = |page: &mut Page, name| {
+            let mut models = page.model.shortcut_models.iter();
+            let (id, _) = models.find(|(_, m)| m.description == name).unwrap();
+            _ = page.update(Message::Shortcut(ShortcutMessage::DeleteShortcut(id)));
+        };
+        assert!(!page.stock_disabled);
+        click(&mut page, "calculator");
+        assert!(page.stock_disabled);
+
+        _ = page.update(Message::RestoreStock);
+        assert!(!page.stock_disabled);
+        assert_eq!(rows(&page), ["calculator", "other", "own"]);
+        assert_eq!(custom(&page, "XF86Calculator"), None);
+        // The user's own shortcut keeps the stock key it has taken.
+        assert_eq!(custom(&page, "Print"), own);
+
+        // Removing one of the user's own is nothing to bring back.
+        click(&mut page, "other");
+        assert!(!page.stock_disabled);
+    }
+
+    const PRINT: (u32, Named) = (99, Named::PrintScreen);
+    const F7: (u32, Named) = (65, Named::F7);
+    const F8: (u32, Named) = (66, Named::F8);
+    const F9: (u32, Named) = (67, Named::F9);
+
+    /// Opens a shortcut and presses another key for it.
+    fn change(page: &mut Page, name: &str, (keycode, key): (u32, Named)) {
+        let mut models = page.model.shortcut_models.iter();
+        let (id, _) = models.find(|(_, m)| m.description == name).unwrap();
+        let (key, location) = (Key::Named(key), Location::Standard);
+        for message in [
+            ShortcutMessage::ShowShortcut(id, name.to_owned()),
+            ShortcutMessage::KeyPressed(keycode, key.clone(), location, Modifiers::empty()),
+            ShortcutMessage::KeyReleased(keycode, key, location),
+        ] {
+            _ = page.update(Message::Shortcut(message));
+        }
+    }
+
+    #[test]
+    fn a_stock_key_replaced_by_a_taken_one_is_disabled() {
+        let screenshot = Some(Action::Spawn("screenshot".into()));
+        let mut page = page_with(
+            "wmde-settings-custom-shortcuts-replace-test",
+            &[("Print", "screenshot")],
+            &[("F9", "own")],
+        );
+        change(&mut page, "screenshot", F9);
+        assert_eq!(custom(&page, "Print"), None);
+        _ = page.update(Message::Shortcut(ShortcutMessage::ApplyReplace));
+        assert_eq!(custom(&page, "Print"), Some(Action::Disable));
+        assert_eq!(custom(&page, "F9"), screenshot);
+        assert_eq!(rows(&page), ["screenshot"]);
+
+        // The key it has now is not a stock one.
+        change(&mut page, "screenshot", F8);
+        assert_eq!(custom(&page, "F9"), None);
+        assert_eq!(custom(&page, "F8"), screenshot);
+    }
+
+    #[test]
+    fn a_stock_key_can_be_changed_and_changed_back() {
+        let screenshot = Some(Action::Spawn("screenshot".into()));
+        let mut page = page_with(
+            "wmde-settings-custom-shortcuts-change-test",
+            &[("Print", "screenshot")],
+            &[],
+        );
+        change(&mut page, "screenshot", F8);
+        change(&mut page, "screenshot", F7);
+        assert_eq!(custom(&page, "Print"), Some(Action::Disable));
+        assert_eq!(custom(&page, "F8"), None);
+        assert_eq!(custom(&page, "F7"), screenshot);
+
+        change(&mut page, "screenshot", PRINT);
+        assert_eq!(custom(&page, "Print"), screenshot);
+        assert_eq!(custom(&page, "F7"), None);
+        assert!(!page.stock_disabled);
+
+        change(&mut page, "screenshot", F7);
+        assert_eq!(custom(&page, "Print"), Some(Action::Disable));
     }
 }
