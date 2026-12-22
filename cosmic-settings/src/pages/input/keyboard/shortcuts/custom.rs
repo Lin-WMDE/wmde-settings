@@ -1262,13 +1262,21 @@ mod tests {
         let closed = page::Page::on_context_drawer_close(&mut page);
         assert_eq!(capture(closed), Some(false));
 
-        // Keeping the old key at the question about a taken one goes on with the edit.
+        // The question about a taken key ends the edit, whatever the answer.
         change(&mut page, "own", PRINT);
-        assert!(page.model.replace_dialog.is_some());
-        let cancelled = send(&mut page, ShortcutMessage::CancelReplace);
-        assert_eq!(cancelled, Some(true));
+        assert!(page.model.replace_dialog.is_some() && page.model.editing.is_none());
+        _ = send(&mut page, ShortcutMessage::CancelReplace);
+        assert!(page.model.editing.is_none());
+
+        // So do the key it already has, and one that cannot be a shortcut.
+        change(&mut page, "own", F9);
+        assert!(page.model.replace_dialog.is_none() && page.model.editing.is_none());
+        change(&mut page, "own", (28, Named::Enter));
+        assert!(page.model.editing.is_none());
+        assert!(custom(&page, "F9").is_some());
 
         // Without its only key there is nothing to edit, now and when opened again.
+        assert_eq!(open(&mut page, "own"), Some(true));
         let removed = send(&mut page, ShortcutMessage::DeleteBinding(0));
         assert_eq!(removed, Some(false));
         assert_eq!(open(&mut page, "own"), Some(false));
@@ -1296,5 +1304,44 @@ mod tests {
         assert!(page.model.editing.is_some());
         _ = page.update(Message::ShortcutContext);
         assert!(page.model.editing.is_none() && page.model.shortcut_context.is_none());
+    }
+
+    #[test]
+    fn a_new_key_does_not_keep_the_modifiers_of_the_old_one() {
+        let screenshot = Some(Action::Spawn("screenshot".into()));
+        let mut page = page_with(
+            "wmde-settings-custom-shortcuts-modifiers-test",
+            &[],
+            &[("Ctrl+Shift+Print", "screenshot")],
+        );
+        change(&mut page, "screenshot", F7);
+        assert_eq!(custom(&page, "F7"), screenshot);
+        assert_eq!(page.model.shortcuts_config().0.len(), 1);
+
+        // Super alone is a shortcut too, without the old key.
+        let (id, _) = page.model.shortcut_models.iter().next().unwrap();
+        for message in [
+            ShortcutMessage::ShowShortcut(id, String::new()),
+            ShortcutMessage::ModifiersChanged(Modifiers::LOGO),
+            ShortcutMessage::ModifiersChanged(Modifiers::empty()),
+        ] {
+            _ = page.update(Message::Shortcut(message));
+        }
+        assert_eq!(custom(&page, "Super"), screenshot);
+        assert_eq!(page.model.shortcuts_config().0.len(), 1);
+    }
+
+    #[test]
+    fn a_window_closed_with_an_open_shortcut_can_be_drawn() {
+        let mut page = page_with(
+            "wmde-settings-custom-shortcuts-close-test",
+            &[("Print", "screenshot")],
+            &[],
+        );
+        change(&mut page, "screenshot", PRINT);
+        assert!(page::Page::context_drawer(&page).is_some());
+        _ = page::Page::on_leave(&mut page);
+        assert!(page::Page::context_drawer(&page).is_none());
+        assert!(page::Page::dialog(&page).is_none());
     }
 }

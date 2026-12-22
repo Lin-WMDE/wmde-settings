@@ -285,6 +285,10 @@ impl Model {
     pub(super) fn on_clear(&mut self) {
         self.shortcut_models.clear();
         self.shortcut_models.shrink_to_fit();
+        // WMDE: a closing window is drawn once more after this.
+        self.shortcut_context = None;
+        self.replace_dialog = None;
+        self.editing = None;
     }
 
     /// Gets the custom configuration for keyboard shortcuts.
@@ -413,12 +417,10 @@ impl Model {
                     && let Some(binding) = model.bindings.get_mut(id)
                 {
                     binding.reset();
-                    // WMDE: the field is still being edited.
-                    return Task::batch(vec![
-                        keyboard_shortcuts_inhibit::inhibit_shortcuts(self.editing.is_some())
-                            .discard(),
-                        cosmic::widget::text_input::focus(binding.id.clone()),
-                    ]);
+                    // WMDE: the edit has ended, so the focus goes where the other ends put it.
+                    return cosmic::widget::text_input::focus(
+                        self.add_keybindings_button_id.clone(),
+                    );
                 }
             }
             ShortcutMessage::DeleteBinding(id) => {
@@ -476,6 +478,7 @@ impl Model {
                 {
                     if enable {
                         self.editing = Some(id);
+                        shortcut.pending = Binding::default();
                         shortcut.input = shortcut.binding.to_string();
                         return Task::batch(vec![
                             keyboard_shortcuts_inhibit::inhibit_shortcuts(true).discard(),
@@ -525,7 +528,8 @@ impl Model {
                 if let Some(model) = self.shortcut_models.get_mut(id)
                     && let Some(shortcut) = model.bindings.get_mut(0)
                 {
-                    shortcut.pending = shortcut.binding.clone();
+                    // WMDE: not the present key, whose modifiers would be added to the new one.
+                    shortcut.pending = Binding::default();
 
                     shortcut.input = shortcut.binding.to_string();
                     self.editing = Some(0);
@@ -640,6 +644,8 @@ impl Model {
                             ]);
                         }
 
+                        self.editing = None;
+                        shortcut.reset();
                         return Task::batch(vec![
                             cosmic::widget::text_input::focus(
                                 self.add_keybindings_button_id.clone(),
@@ -744,6 +750,9 @@ impl Model {
     }
 
     fn submit_binding(&mut self, id: usize) -> Task<crate::app::Message> {
+        // WMDE: whatever comes of it, the keys are no longer captured.
+        self.editing = None;
+
         if let Some(short_id) = self.shortcut_context {
             let mut apply_binding = None;
 
