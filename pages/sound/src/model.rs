@@ -219,6 +219,7 @@ impl Model {
                 if let Some(pos) = self.sinks.id.iter().position(|&id| id == node_id) {
                     self.sinks.active = Some(pos);
                     self.active_sink.mute = self.sinks.mute[pos];
+                    self.active_sink.balance = self.sinks.balance[pos];
                     self.active_sink.volume = self.sinks.volume[pos];
                     self.active_sink.volume_text = self.active_sink.volume.to_string();
                 }
@@ -305,6 +306,7 @@ impl Model {
                     {
                         self.sinks.active = Some(pos);
                         self.active_sink.mute = self.sinks.mute[pos];
+                        self.active_sink.balance = self.sinks.balance[pos];
                         self.active_sink.volume = self.sinks.volume[pos];
                         self.active_sink.volume_text = self.active_sink.volume.to_string();
                     }
@@ -861,6 +863,24 @@ mod tests {
         for nodes in [&model.sinks, &model.sources] {
             assert!(nodes.sorted_display.iter().map(|row| &**row).eq(rows));
         }
+    }
+
+    #[test]
+    fn the_balance_is_that_of_the_default_output() {
+        let mut model = Model::default();
+        for (id, balance) in [(1, 0.4), (2, 1.0)] {
+            model.update(loose(id, true, "", "Card", "Card"));
+            model.update(Event::NodeVolume(id, 50, Some(balance)));
+        }
+        for (id, balance) in [(1, 0.4), (2, 1.0), (1, 0.4)] {
+            model.update(Event::DefaultSink(id));
+            assert_eq!(model.active_sink.balance, Some(balance));
+        }
+
+        // The default is known before its card appears, as after a reconnection.
+        model.update(Event::DefaultSink(3));
+        model.update(loose(3, true, "", "Card", "Card"));
+        assert_eq!(model.active_sink.balance, None);
     }
 
     #[test]
