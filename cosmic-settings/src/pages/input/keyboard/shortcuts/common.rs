@@ -391,7 +391,12 @@ impl Model {
                         }
 
                         let action = model.action.clone();
-                        self.config_remove(&prev_binding);
+                        // WMDE: a stock key has no entry to remove, it has to be disabled.
+                        if shortcut.is_default {
+                            self.config_add(Action::Disable, prev_binding);
+                        } else {
+                            self.config_remove(&prev_binding);
+                        }
                         self.config_add(action, new_binding);
                     }
 
@@ -768,7 +773,12 @@ impl Model {
                 }
 
                 let action = model.action.clone();
-                if shortcut.is_default {
+                // WMDE: from here on this is the new key, which the system may not have.
+                let is_new_default = self
+                    .config
+                    .get::<Shortcuts>("defaults")
+                    .is_ok_and(|defaults| defaults.0.get(&new_binding) == Some(&action));
+                if mem::replace(&mut shortcut.is_default, is_new_default) {
                     self.config_add(Action::Disable, prev_binding);
                 } else {
                     self.config_remove(&prev_binding);
