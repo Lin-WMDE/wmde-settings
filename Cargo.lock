@@ -8816,6 +8816,7 @@ dependencies = [
  "x25519-dalek",
  "xdgen",
  "xkb-data",
+ "xkbcommon 0.9.0",
  "xkeysym",
  "zbus 6.5.0",
  "zbus_polkit",

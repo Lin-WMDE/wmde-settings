@@ -13,6 +13,8 @@ pub mod app_shortcuts;
 // than typed from memory.
 pub mod catalog;
 pub mod custom;
+// WMDE: which key was pressed, and what to call it.
+mod keys;
 pub mod manage_windows;
 pub mod move_window;
 pub mod nav;

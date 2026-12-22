@@ -11,14 +11,12 @@ use cosmic::desktop::IconSourceExt;
 use cosmic::iced::keyboard::key::Named;
 use cosmic::iced::keyboard::{Key, Location, Modifiers};
 use cosmic::iced::platform_specific::shell::wayland::commands::keyboard_shortcuts_inhibit;
-use cosmic::iced::platform_specific::shell::wayland::keymap;
 use cosmic::iced::{Alignment, Length};
 use cosmic::widget::{self, button, icon};
 use cosmic::{Apply, Element, Task};
 use cosmic_settings_config::Binding;
 use cosmic_settings_config::shortcuts::{Action, Shortcuts};
 use cosmic_settings_page::{self as page, Section, section};
-use iced_winit::conversion;
 use slab::Slab;
 use slotmap::{Key as SlotKey, SlotMap};
 
@@ -420,7 +418,7 @@ impl Page {
                 if self.add_shortcut.active {
                     self.add_shortcut.binding.keycode = Some(keycode);
                     self.add_shortcut.binding.key =
-                        keymap::key_to_keysym(unmodified_keysym, location);
+                        super::keys::keysym(keycode, unmodified_keysym, location);
                     if let Some(k) = self
                         .add_shortcut
                         .keys
@@ -570,7 +568,8 @@ impl Page {
             |column, (id, (text, widget_id))| {
                 let key_combination = widget::editable_input(
                     fl!("type-key-combination"),
-                    text,
+                    // WMDE: in words; what is typed here is ignored, so they never come back.
+                    super::keys::label_of_input(text),
                     self.add_shortcut.editing == Some(id),
                     move |enable| Message::KeyEditing(id, enable),
                 )
@@ -661,7 +660,7 @@ impl page::Page<crate::pages::Message> for Page {
                 .body(fl!(
                     "replace-shortcut-dialog",
                     "desc",
-                    shortcut = binding.to_string(),
+                    shortcut = super::keys::label(binding),
                     name = action_str.clone()
                 ))
                 .primary_action(primary_action)
@@ -740,7 +739,7 @@ impl page::Page<crate::pages::Message> for Page {
                         ) {
                             return None;
                         }
-                        conversion::physical_to_scancode(physical_key).map(|code| {
+                        super::keys::scancode(physical_key).map(|code| {
                             crate::pages::Message::CustomShortcuts(Message::KeyPressed(
                                 code, key, location, modifiers,
                             ))
@@ -760,7 +759,7 @@ impl page::Page<crate::pages::Message> for Page {
                         ) {
                             return None;
                         }
-                        conversion::physical_to_scancode(physical_key).map(|code| {
+                        super::keys::scancode(physical_key).map(|code| {
                             crate::pages::Message::CustomShortcuts(Message::KeyReleased(
                                 code, key, location,
                             ))
@@ -866,9 +865,13 @@ mod tests {
     use super::super::common::Model;
     use super::*;
 
-    /// A page whose config is not the user's.
     fn page() -> Page {
-        let dir = std::env::temp_dir().join("wmde-settings-custom-shortcuts-test");
+        page_at("wmde-settings-custom-shortcuts-test")
+    }
+
+    /// A page whose config is not the user's.
+    fn page_at(dir: &str) -> Page {
+        let dir = std::env::temp_dir().join(format!("{dir}-{}", std::process::id()));
         Page {
             entity: page::Entity::null(),
             model: Model {
@@ -928,5 +931,64 @@ mod tests {
         _ = page.update(Message::KeyEditing(0, true));
         press(&mut page, 63, Named::F5, Modifiers::empty());
         assert_eq!(page.add_shortcut.keys[0].0, "F5");
+    }
+    /// The microphone key: iced has no name for it.
+    const MIC_MUTE: u32 = 190;
+
+    #[test]
+    fn a_media_key_is_saved_by_its_keysym() {
+        let mut page = page_at("wmde-settings-custom-shortcuts-media-test");
+        page.add_shortcut.enable();
+        _ = page.update(Message::KeyEditing(0, true));
+        let (key, location) = (Key::Unidentified, Location::Standard);
+        let no_modifiers = Modifiers::empty();
+        _ = page.update(Message::KeyPressed(
+            MIC_MUTE,
+            key.clone(),
+            location,
+            no_modifiers,
+        ));
+        assert_eq!(page.add_shortcut.keys[0].0, "XF86AudioMicMute");
+
+        page.add_shortcut.name = "Name".into();
+        page.add_shortcut.task = "command".into();
+        _ = page.update(Message::KeyReleased(MIC_MUTE, key, location));
+
+        let saved = page.model.shortcuts_system_config();
+        let action = Action::Spawn("command".into());
+        let bindings: Vec<_> = saved.shortcuts(&action).map(|b| b.key).collect();
+        assert_eq!(bindings, [Some(xkeysym::Keysym::XF86_AudioMicMute)]);
+    }
+
+    #[test]
+    fn a_media_key_is_assigned_to_an_action() {
+        let mut model = page_at("wmde-settings-action-shortcuts-media-test").model;
+        let action = Action::Close;
+        let none = Shortcuts::default();
+        let mut shortcut = ShortcutModel::new(&none, &none, action.clone());
+        let id = shortcut.bindings.insert(ShortcutBinding {
+            id: widget::Id::unique(),
+            binding: Binding::default(),
+            pending: Binding::default(),
+            input: String::new(),
+            is_default: false,
+            is_saved: false,
+        });
+        model.shortcut_context = Some(model.shortcut_models.insert(shortcut));
+        model.editing = Some(id);
+
+        let (key, location) = (Key::Unidentified, Location::Standard);
+        let no_modifiers = Modifiers::empty();
+        _ = model.update(ShortcutMessage::KeyPressed(
+            MIC_MUTE,
+            key.clone(),
+            location,
+            no_modifiers,
+        ));
+        _ = model.update(ShortcutMessage::KeyReleased(MIC_MUTE, key, location));
+
+        let saved = model.shortcuts_system_config();
+        let bindings: Vec<_> = saved.shortcuts(&action).map(|b| b.key).collect();
+        assert_eq!(bindings, [Some(xkeysym::Keysym::XF86_AudioMicMute)]);
     }
 }

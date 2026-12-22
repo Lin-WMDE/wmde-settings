@@ -6,14 +6,12 @@ use cosmic::iced::event::listen_with;
 use cosmic::iced::keyboard::key::Named;
 use cosmic::iced::keyboard::{Key, Location, Modifiers};
 use cosmic::iced::platform_specific::shell::wayland::commands::keyboard_shortcuts_inhibit;
-use cosmic::iced::platform_specific::shell::wayland::keymap;
 use cosmic::iced::{self, Alignment, Length};
 use cosmic::widget::{self, button, icon, list, settings, text};
 use cosmic::{Apply, Element, Task, theme};
 use cosmic_config::{ConfigGet, ConfigSet};
 use cosmic_settings_config::shortcuts::{self, Action, Binding, Shortcuts};
 use cosmic_settings_page as page;
-use iced_winit::conversion;
 use slab::Slab;
 use slotmap::Key as SlotmapKey;
 use std::borrow::Cow;
@@ -226,7 +224,7 @@ impl Model {
                 .body(fl!(
                     "replace-shortcut-dialog",
                     "desc",
-                    shortcut = shortcut.input.clone(),
+                    shortcut = super::keys::label_of_input(&shortcut.input),
                     name = shortcut
                         .binding
                         .description
@@ -637,7 +635,8 @@ impl Model {
                     && let Some(shortcut) = model.bindings.get_mut(id)
                 {
                     shortcut.pending.keycode = Some(keycode);
-                    shortcut.pending.key = keymap::key_to_keysym(unmodified_keysym, location);
+                    shortcut.pending.key =
+                        super::keys::keysym(keycode, unmodified_keysym, location);
                 }
             }
         }
@@ -668,7 +667,7 @@ impl Model {
                     ) {
                         return None;
                     }
-                    conversion::physical_to_scancode(physical_key)
+                    super::keys::scancode(physical_key)
                         .map(|code| ShortcutMessage::KeyPressed(code, key, location, modifiers))
                 }
                 iced::event::Event::Keyboard(iced::keyboard::Event::KeyReleased {
@@ -686,7 +685,7 @@ impl Model {
                     ) {
                         return None;
                     }
-                    conversion::physical_to_scancode(physical_key)
+                    super::keys::scancode(physical_key)
                         .map(|code| ShortcutMessage::KeyReleased(code, key, location))
                 }
                 iced::event::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(e)) => {
@@ -807,10 +806,11 @@ fn context_drawer<'a>(
         widget::list_column(),
         |section, (_, (bind_id, shortcut))| {
             let editing = editing == Some(bind_id);
-            let text: Cow<'_, str> = if !editing && shortcut.binding.is_set() {
-                Cow::Owned(shortcut.binding.to_string())
+            // WMDE: in words; what is typed here is ignored, so they never come back as text.
+            let text = if !editing && shortcut.binding.is_set() {
+                super::keys::label(&shortcut.binding)
             } else {
-                Cow::Borrowed(&shortcut.input)
+                super::keys::label_of_input(&shortcut.input)
             };
 
             let input = widget::editable_input("", text, editing, move |enable| {
@@ -890,7 +890,7 @@ fn shortcut_item(
         .iter()
         .take(3)
         .filter(|(_, shortcut)| shortcut.binding.is_set())
-        .map(|(_, shortcut)| text::body(shortcut.binding.to_string()).into())
+        .map(|(_, shortcut)| text::body(super::keys::label(&shortcut.binding)).into())
         .collect::<Vec<_>>();
 
     let shortcuts: Element<ShortcutMessage> = if bindings.is_empty() {
