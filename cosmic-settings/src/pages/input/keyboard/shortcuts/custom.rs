@@ -1,10 +1,11 @@
 // Copyright 2024 System76 <info@system76.com>
 // SPDX-License-Identifier: GPL-3.0-only
 //
+use std::collections::BTreeSet;
 use std::str::FromStr;
 use std::time::Duration;
 
-use super::{ShortcutBinding, ShortcutMessage, ShortcutModel, catalog};
+use super::{ShortcutMessage, ShortcutModel, catalog};
 
 use cosmic::app::ContextDrawer;
 use cosmic::desktop::IconSourceExt;
@@ -785,46 +786,34 @@ impl page::Page<crate::pages::Message> for Page {
 
 impl page::AutoBind<crate::pages::Message> for Page {}
 
-fn bindings(_defaults: &Shortcuts, keybindings: &Shortcuts) -> Slab<ShortcutModel> {
-    keybindings
-        .iter()
-        .fold(Slab::new(), |mut slab, (binding, action)| {
-            if let Action::Spawn(task) = action {
-                let description = binding
-                    .description
-                    .clone()
-                    .unwrap_or_else(|| task.to_owned());
+// WMDE: a stock shortcut is marked as one, so that removing it writes `Disable`: without an entry
+// of its own the stock one would be back. The rows go by name, as the order of a map is random.
+fn bindings(defaults: &Shortcuts, keybindings: &Shortcuts) -> Slab<ShortcutModel> {
+    let actions: BTreeSet<&Action> = keybindings
+        .0
+        .values()
+        .filter(|action| matches!(action, Action::Spawn(_)))
+        .collect();
 
-                let new_binding = ShortcutBinding {
-                    id: widget::Id::unique(),
-                    binding: binding.clone(),
-                    pending: binding.clone(),
-                    input: String::new(),
-                    is_default: false,
-                    is_saved: true,
-                };
-
-                if let Some((_, existing_model)) =
-                    slab.iter_mut().find(|(_, m)| &m.action == action)
-                {
-                    existing_model.description = description;
-                    existing_model.bindings.insert(new_binding);
-                } else {
-                    slab.insert(ShortcutModel {
-                        action: action.clone(),
-                        bindings: {
-                            let mut slab = Slab::new();
-                            slab.insert(new_binding);
-                            slab
-                        },
-                        description,
-                        modified: 0,
-                    });
-                }
+    let mut models: Vec<_> = actions
+        .into_iter()
+        .map(|action| {
+            let mut model = ShortcutModel::new(defaults, keybindings, action.clone());
+            // Only the binding that came with the name keeps it.
+            if let Some(name) = model
+                .bindings
+                .iter()
+                .find_map(|(_, shortcut)| shortcut.binding.description.clone())
+            {
+                model.description = name;
             }
-
-            slab
+            model.modified = 0;
+            model
         })
+        .collect();
+    models.sort_by_cached_key(|model| model.description.to_lowercase());
+
+    models.into_iter().enumerate().collect()
 }
 
 fn shortcuts() -> Section<crate::pages::Message> {
@@ -862,8 +851,10 @@ fn shortcuts() -> Section<crate::pages::Message> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ShortcutBinding;
     use super::super::common::Model;
     use super::*;
+    use cosmic::cosmic_config::ConfigSet;
 
     fn page() -> Page {
         page_at("wmde-settings-custom-shortcuts-test")
@@ -990,5 +981,84 @@ mod tests {
         let saved = model.shortcuts_system_config();
         let bindings: Vec<_> = saved.shortcuts(&action).map(|b| b.key).collect();
         assert_eq!(bindings, [Some(xkeysym::Keysym::XF86_AudioMicMute)]);
+    }
+
+    /// A page with the shortcuts of the system and of the user in its config.
+    fn page_with(dir: &str, defaults: &[(&str, &str)], custom: &[(&str, &str)]) -> Page {
+        let shortcuts = |list: &[(&str, &str)]| {
+            Shortcuts(
+                list.iter()
+                    .map(|(keys, command)| {
+                        let binding = Binding::from_str(keys).unwrap();
+                        (binding, Action::Spawn((*command).to_owned()))
+                    })
+                    .collect(),
+            )
+        };
+        let mut page = page_at(dir);
+        let config = &page.model.config;
+        config.set("defaults", shortcuts(defaults)).unwrap();
+        config.set("custom", shortcuts(custom)).unwrap();
+        _ = page.model.on_enter();
+        page
+    }
+
+    fn rows(page: &Page) -> Vec<&str> {
+        let models = page.model.shortcut_models.iter();
+        models.map(|(_, model)| &*model.description).collect()
+    }
+
+    fn delete(page: &mut Page, name: &str) {
+        let mut models = page.model.shortcut_models.iter();
+        let (id, _) = models.find(|(_, m)| m.description == name).unwrap();
+        _ = page.update(Message::Shortcut(ShortcutMessage::DeleteShortcut(id)));
+        _ = page.model.on_enter();
+    }
+
+    #[test]
+    fn a_removed_stock_shortcut_is_disabled() {
+        let mut page = page_with(
+            "wmde-settings-custom-shortcuts-remove-test",
+            &[("Print", "screenshot"), ("XF86Calculator", "calculator")],
+            &[("Super+F9", "own")],
+        );
+        assert_eq!(rows(&page), ["calculator", "own", "screenshot"]);
+
+        delete(&mut page, "calculator");
+        assert_eq!(rows(&page), ["own", "screenshot"]);
+        let key = Binding::from_str("XF86Calculator").unwrap();
+        let custom = page.model.shortcuts_config();
+        assert_eq!(custom.0.get(&key), Some(&Action::Disable));
+
+        // There is nothing to disable under the user's own one.
+        delete(&mut page, "own");
+        assert_eq!(rows(&page), ["screenshot"]);
+        assert_eq!(page.model.shortcuts_config().0.len(), 1);
+    }
+
+    #[test]
+    fn rows_keep_their_order_and_names() {
+        let commands: Vec<_> = (b'a'..=b'z').map(|c| char::from(c).to_string()).collect();
+        let keys: Vec<_> = commands.iter().map(|c| format!("Super+{c}")).collect();
+        let list: Vec<_> = keys
+            .iter()
+            .zip(&commands)
+            .map(|(k, c)| (&**k, &**c))
+            .collect();
+        let mut page = page_with("wmde-settings-custom-shortcuts-order-test", &list, &[]);
+        assert_eq!(rows(&page), commands);
+
+        // The second key of a named shortcut is saved without the name.
+        let mut named = Binding::from_str("Super+F9").unwrap();
+        named.description = Some("Name".into());
+        let action = Action::Spawn("command".into());
+        page.model.config_add(action.clone(), named);
+        let unnamed = Binding::from_str("F9").unwrap();
+        page.model.config_add(action, unnamed);
+        for _ in 0..20 {
+            _ = page.model.on_enter();
+            assert_eq!(rows(&page)[14], "Name");
+            assert_eq!(rows(&page).len(), 27);
+        }
     }
 }

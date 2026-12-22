@@ -423,7 +423,11 @@ impl Model {
             ShortcutMessage::DeleteShortcut(id) => {
                 let model = self.shortcut_models.remove(id);
                 for (_, shortcut) in model.bindings {
-                    self.config_remove(&shortcut.binding);
+                    if shortcut.is_default {
+                        self.config_add(Action::Disable, shortcut.binding);
+                    } else {
+                        self.config_remove(&shortcut.binding);
+                    }
                 }
             }
             ShortcutMessage::EditBinding(id, enable) => {
