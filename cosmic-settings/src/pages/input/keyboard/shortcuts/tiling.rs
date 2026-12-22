@@ -71,8 +71,7 @@ impl page::Page<crate::pages::Message> for Page {
     }
 
     fn on_context_drawer_close(&mut self) -> Task<crate::pages::Message> {
-        self.model.on_context_drawer_close();
-        Task::none()
+        self.model.on_context_drawer_close()
     }
 
     fn on_enter(&mut self) -> Task<crate::pages::Message> {

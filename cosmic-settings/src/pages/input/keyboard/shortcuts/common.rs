@@ -264,7 +264,8 @@ impl Model {
         Task::none()
     }
 
-    pub(super) fn on_context_drawer_close(&mut self) {
+    // WMDE: the capture of keys starts with the panel, so it has to end with it.
+    pub(super) fn on_context_drawer_close<T: Send + 'static>(&mut self) -> Task<T> {
         if let Some(short_id) = self.shortcut_context.take()
             && let Some(model) = self.shortcut_models.get_mut(short_id)
             && let Some(remove_id) = model
@@ -277,6 +278,8 @@ impl Model {
         }
 
         self.editing = None;
+
+        keyboard_shortcuts_inhibit::inhibit_shortcuts(false).discard()
     }
 
     pub(super) fn on_clear(&mut self) {
@@ -410,7 +413,12 @@ impl Model {
                     && let Some(binding) = model.bindings.get_mut(id)
                 {
                     binding.reset();
-                    return cosmic::widget::text_input::focus(binding.id.clone());
+                    // WMDE: the field is still being edited.
+                    return Task::batch(vec![
+                        keyboard_shortcuts_inhibit::inhibit_shortcuts(self.editing.is_some())
+                            .discard(),
+                        cosmic::widget::text_input::focus(binding.id.clone()),
+                    ]);
                 }
             }
             ShortcutMessage::DeleteBinding(id) => {
@@ -423,12 +431,19 @@ impl Model {
                     } else {
                         self.config_remove(&shortcut.binding);
                     }
+
+                    if self.editing == Some(id) {
+                        self.editing = None;
+                        return keyboard_shortcuts_inhibit::inhibit_shortcuts(false).discard();
+                    }
                 }
             }
             ShortcutMessage::DeleteShortcut(id) => {
+                let mut task = Task::none();
                 if self.shortcut_context == Some(id) {
                     self.shortcut_context = None;
                     self.editing = None;
+                    task = keyboard_shortcuts_inhibit::inhibit_shortcuts(false).discard();
                 }
                 let model = self.shortcut_models.remove(id);
                 for (_, shortcut) in model.bindings {
@@ -438,6 +453,7 @@ impl Model {
                         self.config_remove(&shortcut.binding);
                     }
                 }
+                return task;
             }
             ShortcutMessage::EditBinding(id, enable) => {
                 if !enable && self.editing == Some(id) {
@@ -493,12 +509,14 @@ impl Model {
                     }
 
                     _ = self.on_enter();
+                    return keyboard_shortcuts_inhibit::inhibit_shortcuts(false).discard();
                 }
             }
             ShortcutMessage::ShowShortcut(id, description) => {
                 self.shortcut_context = Some(id);
                 self.shortcut_title = description;
                 self.replace_dialog = None;
+                self.editing = None;
 
                 let mut tasks = vec![cosmic::task::message(
                     crate::app::Message::OpenContextDrawer(self.entity),
@@ -514,6 +532,11 @@ impl Model {
                     tasks.push(widget::text_input::focus(shortcut.id.clone()));
                     tasks.push(widget::text_input::select_all(shortcut.id.clone()));
                 }
+
+                // WMDE: focusing the field from here does not send its `on_focus`.
+                tasks.push(
+                    keyboard_shortcuts_inhibit::inhibit_shortcuts(self.editing.is_some()).discard(),
+                );
 
                 return Task::batch(tasks);
             }

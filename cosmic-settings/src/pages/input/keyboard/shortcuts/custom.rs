@@ -256,6 +256,7 @@ impl Page {
                 self.model.shortcuts_config_set(custom);
                 _ = self.model.on_enter();
                 self.stock_disabled = false;
+                return keyboard_shortcuts_inhibit::inhibit_shortcuts(false).discard();
             }
 
             Message::CatalogSearch(search) => {
@@ -271,12 +272,15 @@ impl Page {
 
             Message::ShortcutContext => {
                 let name_id = self.name_id.clone();
+                // WMDE: a shortcut left open would take what is typed into the form.
+                let close_shortcut = self.model.on_context_drawer_close();
                 self.add_shortcut.enable();
                 // Reading the disk here rather than on every view: the drawer is the
                 // only place the list is needed, and it is opened deliberately.
                 self.add_shortcut.catalog =
                     catalog::load(&cosmic::desktop::fde::get_languages_from_env());
                 return Task::batch(vec![
+                    close_shortcut,
                     cosmic::task::message(crate::app::Message::OpenContextDrawer(self.entity)),
                     // XX hack: wait a bit before focusing the input to avoid it being ignored before it exists
                     cosmic::task::future(async move {
@@ -728,8 +732,7 @@ impl page::Page<crate::pages::Message> for Page {
     }
 
     fn on_context_drawer_close(&mut self) -> Task<crate::pages::Message> {
-        self.model.on_context_drawer_close();
-        Task::none()
+        self.model.on_context_drawer_close()
     }
 
     fn on_enter(&mut self) -> Task<crate::pages::Message> {
@@ -1217,5 +1220,81 @@ mod tests {
         )));
         _ = page.update(Message::Shortcut(ShortcutMessage::DeleteShortcut(id)));
         assert!(page::Page::context_drawer(&page).is_none());
+    }
+
+    /// The last request to capture the keys of the system, or to stop, in a task.
+    fn capture<T: 'static>(task: Task<T>) -> Option<bool> {
+        use cosmic::iced::runtime::platform_specific::{Action as Platform, wayland};
+        use cosmic::iced::runtime::{Action, task::into_stream};
+        use futures::StreamExt;
+
+        let requests = into_stream(task)?.filter_map(|action| async move {
+            match action {
+                Action::PlatformSpecific(Platform::Wayland(wayland::Action::InhibitShortcuts(
+                    on,
+                ))) => Some(on),
+                _ => None,
+            }
+        });
+        futures::executor::block_on(requests.collect::<Vec<_>>())
+            .last()
+            .copied()
+    }
+
+    #[test]
+    fn keys_are_captured_while_a_shortcut_is_open_for_editing() {
+        let mut page = page_with(
+            "wmde-settings-custom-shortcuts-capture-test",
+            &[("Print", "screenshot"), ("XF86Calculator", "calculator")],
+            &[("F9", "own")],
+        );
+        let id = |page: &Page, name| {
+            let mut models = page.model.shortcut_models.iter();
+            models.find(|(_, m)| m.description == name).unwrap().0
+        };
+        let send = |page: &mut Page, message| capture(page.update(Message::Shortcut(message)));
+        let open = |page: &mut Page, name| {
+            let message = ShortcutMessage::ShowShortcut(id(page, name), String::new());
+            send(page, message)
+        };
+
+        assert_eq!(open(&mut page, "own"), Some(true));
+        let closed = page::Page::on_context_drawer_close(&mut page);
+        assert_eq!(capture(closed), Some(false));
+
+        // Keeping the old key at the question about a taken one goes on with the edit.
+        change(&mut page, "own", PRINT);
+        assert!(page.model.replace_dialog.is_some());
+        let cancelled = send(&mut page, ShortcutMessage::CancelReplace);
+        assert_eq!(cancelled, Some(true));
+
+        // Without its only key there is nothing to edit, now and when opened again.
+        let removed = send(&mut page, ShortcutMessage::DeleteBinding(0));
+        assert_eq!(removed, Some(false));
+        assert_eq!(open(&mut page, "own"), Some(false));
+
+        // These take the panel away.
+        assert_eq!(open(&mut page, "calculator"), Some(true));
+        let message = ShortcutMessage::DeleteShortcut(id(&page, "calculator"));
+        assert_eq!(send(&mut page, message), Some(false));
+        assert_eq!(open(&mut page, "screenshot"), Some(true));
+        assert_eq!(capture(page.update(Message::RestoreStock)), Some(false));
+    }
+
+    #[test]
+    fn the_form_for_a_new_shortcut_closes_the_open_one() {
+        let mut page = page_with(
+            "wmde-settings-custom-shortcuts-form-test",
+            &[("Print", "screenshot")],
+            &[],
+        );
+        let (id, _) = page.model.shortcut_models.iter().next().unwrap();
+        _ = page.update(Message::Shortcut(ShortcutMessage::ShowShortcut(
+            id,
+            String::new(),
+        )));
+        assert!(page.model.editing.is_some());
+        _ = page.update(Message::ShortcutContext);
+        assert!(page.model.editing.is_none() && page.model.shortcut_context.is_none());
     }
 }
