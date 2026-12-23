@@ -38,7 +38,10 @@ impl Pc {
         }
         let pc = Self { _root: root, dirs };
         for applet in ["fun.wmde.AppletTime", "fun.wmde.AppList"] {
-            pc.package(&format!("applications/{applet}.desktop"), "");
+            pc.package(
+                &format!("applications/{applet}.desktop"),
+                "[Desktop Entry]\nX-CosmicApplet=true\n",
+            );
         }
         pc.package("icons/WMDE/index.theme", "");
         pc.package("icons/WMDE/cursors/default", "");
@@ -174,6 +177,7 @@ impl Forged {
                 created: "2026-01-02T03:04:05Z".to_owned(),
                 kind: Kind::Export,
                 keys: Vec::new(),
+                left_out: Vec::new(),
                 files: Vec::new(),
             },
             entries: Vec::new(),
@@ -814,8 +818,8 @@ fn with_commands() -> Forged {
         (
             "fun.wmde.term",
             "profiles",
-            "{(0):(name:\"Server\",command:\"ssh nas\",tab_title:\"nas\"),\
-             (1):(name:\"Plain\",command:\"\",tab_title:\"kept\")}",
+            "{0:(name:\"Server\",command:\"ssh nas\",tab_title:\"nas\"),\
+             1:(name:\"Plain\",command:\"\",tab_title:\"kept\")}",
         ),
         (
             "fun.wmde.Comp",
@@ -854,8 +858,8 @@ fn commands_are_shown_unless_they_are_here_already() {
         new[1..],
         [
             command(Trigger::System(System::LockScreen), "evil"),
-            command(Trigger::FileAction("Pack".to_owned()), "one %F"),
-            command(Trigger::FileAction("Pack".to_owned()), "two %F"),
+            command(Trigger::FileAction("Pack".into()), "one %F"),
+            command(Trigger::FileAction("Pack".into()), "two %F"),
             command(Trigger::Terminal("Server".to_owned()), "ssh nas"),
             command(Trigger::KeyCapture, "keyboard: All"),
         ]
@@ -902,6 +906,11 @@ fn refused_commands_do_not_come_in() {
     assert!(!actions.contains("Pack"));
     let profiles = pc.get("fun.wmde.term/v1/profiles").unwrap();
     assert!(profiles.contains("tab_title:\"kept\"") && !profiles.contains("Server"));
+    // The terminal knows them by a bare number.
+    assert!(
+        profiles.contains("1:") || profiles.contains("1 :"),
+        "{profiles}"
+    );
     assert_eq!(pc.get("fun.wmde.Comp/v1/xwayland_eavesdropping"), None);
     assert_eq!(pc.get("fun.wmde.Comp/v1/a").as_deref(), Some("1"));
 }
@@ -963,12 +972,13 @@ fn an_import_that_was_cut_short_is_undone_at_the_next_start() {
     let before = pc.settings();
     assert!(recover(&pc.dirs, NOW).is_none());
 
-    let snapshot = snapshots::make(&pc.dirs, NOW, Kind::BeforeImport).unwrap();
+    let (snapshot, _) = snapshots::make(&pc.dirs, NOW, Kind::BeforeImport).unwrap();
     let marker = pc.dirs.data.join("wmde/snapshots/.importing");
     fs::write(&marker, snapshot.file_name().unwrap().as_encoded_bytes()).unwrap();
     pc.set("fun.wmde.Comp/v1/active_hint", "false");
     pc.set("fun.wmde.Comp/v1/autotile", "true");
     fs::remove_file(pc.key("fun.wmde.files/v1/favorites")).unwrap();
+    let cut_short = pc.settings();
 
     // Not while the import runs.
     let lock = apply::lock(&pc.dirs).unwrap();
@@ -979,6 +989,10 @@ fn an_import_that_was_cut_short_is_undone_at_the_next_start() {
     recover(&pc.dirs, NOW).unwrap().unwrap();
     assert_eq!(pc.settings(), before);
     assert!(recover(&pc.dirs, NOW).is_none());
+    // Somebody may have worked with what was left, so that is not lost either.
+    snapshots::restore(&pc.dirs, NOW, &pc.snapshots()[0].path).unwrap();
+    assert_eq!(pc.settings(), cut_short);
+    snapshots::restore(&pc.dirs, NOW, &snapshot).unwrap();
 
     // A mark that leads nowhere is an error once, not at every start.
     for name in ["gone.zip", "../../x", ""] {
@@ -987,6 +1001,160 @@ fn an_import_that_was_cut_short_is_undone_at_the_next_start() {
         assert!(recover(&pc.dirs, NOW).is_none());
     }
     assert_eq!(pc.settings(), before);
+}
+
+#[test]
+fn going_back_is_tried_again_but_not_forever() {
+    let pc = Pc::new("anna");
+    pc.set("fun.wmde.Comp/v1/a", "1");
+    pc.set("fun.wmde.Comp/v1/z", "1");
+    let (snapshot, _) = snapshots::make(&pc.dirs, NOW, Kind::BeforeImport).unwrap();
+    let marker = pc.dirs.data.join("wmde/snapshots/.importing");
+    let mark = || fs::write(&marker, snapshot.file_name().unwrap().as_encoded_bytes()).unwrap();
+
+    // Something in the way of the last key, which then goes away.
+    let blocked = pc.key("fun.wmde.Comp/v1/z");
+    let block = || {
+        fs::remove_file(&blocked).unwrap();
+        fs::create_dir_all(blocked.join("x")).unwrap();
+    };
+    mark();
+    block();
+    assert!(recover(&pc.dirs, NOW).unwrap().is_err());
+    fs::remove_dir_all(&blocked).unwrap();
+    recover(&pc.dirs, NOW).unwrap().unwrap();
+    assert_eq!(pc.get("fun.wmde.Comp/v1/z").as_deref(), Some("1"));
+    assert!(!marker.exists());
+
+    mark();
+    block();
+    for _ in 0..3 {
+        assert!(recover(&pc.dirs, NOW).unwrap().is_err());
+    }
+    assert!(recover(&pc.dirs, NOW).is_none());
+    assert!(snapshot.exists());
+}
+
+#[test]
+fn what_no_snapshot_can_hold_is_not_replaced() {
+    let pc = Pc::new("anna");
+    // `ron` reads this for a component, and not as a part of another text.
+    let extended = "#![enable(implicit_some)]\n\"mine\"";
+    pc.set("fun.wmde.Tk/v1/extended", extended);
+    pc.set("fun.wmde.Tk/v1/both", extended);
+    pc.set("fun.wmde.Tk/v1/plain", "1");
+    let untouched = |key: &str| Note::UntouchedKey {
+        id: "fun.wmde.Tk".to_owned(),
+        key: key.to_owned(),
+    };
+    let unreadable = |key: &str| Note::UnreadableKey {
+        id: "fun.wmde.Tk".to_owned(),
+        key: key.to_owned(),
+    };
+    let before = pc.settings();
+    assert_eq!(
+        snapshots::create(&pc.dirs, NOW).unwrap(),
+        [unreadable("both"), unreadable("extended")]
+    );
+
+    let file = Forged::new(&[("fun.wmde.Tk", "both", "\"theirs\"")]).save(&pc);
+    let report = pc.import(&file).unwrap();
+    assert_eq!(report.notes, [untouched("both"), untouched("extended")]);
+    assert_eq!(pc.get("fun.wmde.Tk/v1/both").as_deref(), Some(extended));
+    assert_eq!(pc.get("fun.wmde.Tk/v1/extended").as_deref(), Some(extended));
+    assert_eq!(pc.get("fun.wmde.Tk/v1/plain"), None);
+
+    let snapshot = &pc.snapshots()[0];
+    snapshots::restore(&pc.dirs, NOW, &snapshot.path).unwrap();
+    assert_eq!(pc.settings(), before);
+}
+
+#[test]
+fn the_profiles_of_the_terminal_come_back() {
+    let pc = Pc::new("anna");
+    // As the terminal writes them.
+    let profiles =
+        "{\n    0: (\n        name: \"Server\",\n        command: \"ssh nas\",\n    ),\n}";
+    pc.set("fun.wmde.term/v1/profiles", profiles);
+    let (file, notes) = pc.export();
+    assert_eq!(notes, []);
+    fs::remove_file(pc.key("fun.wmde.term/v1/profiles")).unwrap();
+    pc.import(&file).unwrap();
+    assert_eq!(
+        pc.get("fun.wmde.term/v1/profiles").as_deref(),
+        Some(profiles)
+    );
+}
+
+#[test]
+fn nobody_has_to_read_a_million_commands() {
+    let pc = Pc::new("anna");
+    let steps = |count: usize| format!("[(name:\"x\",steps:[{}])]", "\"x\",".repeat(count));
+    let actions =
+        |text: &str| Forged::new(&[("fun.wmde.files", "context_actions", text)]).save(&pc);
+    assert!(pc.open(&actions(&steps(1_000))).is_ok());
+    for text in [
+        steps(1_001),
+        // Each step comes with the name of its action.
+        format!(
+            "[(name:\"{}\",steps:[\"x\",\"x\",\"x\"])]",
+            "x".repeat(100_000)
+        ),
+    ] {
+        let result = pc.open(&actions(&text));
+        assert!(matches!(result, Err(Error::TooMuch(_))), "{result:?}");
+    }
+
+    // The user's own do not leave, and still have their snapshots.
+    pc.set("fun.wmde.files/v1/context_actions", steps(1_001));
+    let result = export(&pc.dirs, NOW, &pc.home("settings.zip"));
+    assert!(matches!(result, Err(Error::TooMuch(_))));
+    snapshots::create(&pc.dirs, NOW).unwrap();
+    let before = pc.settings();
+    pc.set("fun.wmde.files/v1/context_actions", "[]");
+    snapshots::restore(&pc.dirs, NOW, &pc.snapshots()[0].path).unwrap();
+    assert_eq!(pc.settings(), before);
+}
+
+#[test]
+fn a_name_archives_cannot_have_keeps_the_picture_here() {
+    let pc = lived_in("anna");
+    let picture = pc.home("Pictures/a\\b.jpg");
+    Pc::put(&picture, b"b");
+    pc.set(
+        "fun.wmde.Background.Light/v1/all",
+        background(&pc.quoted("Pictures/a\\b.jpg")),
+    );
+    let before = pc.settings();
+    let (file, notes) = pc.export();
+    assert_eq!(notes, [Note::PictureNotCarried(picture)]);
+    pc.import(&file).unwrap();
+    assert_eq!(pc.settings(), before);
+    assert_eq!(pc.snapshots().len(), 1);
+}
+
+#[test]
+fn a_panel_gets_applets_and_not_any_program() {
+    let pc = Pc::new("anna");
+    pc.package(
+        "applications/org.example.Tool.desktop",
+        "[Desktop Entry]\nExec=tool\n",
+    );
+    let file = Forged::new(&[(
+        "fun.wmde.Panel.Panel",
+        "plugins_center",
+        "Some([\"org.example.Tool\",\"fun.wmde.AppList\"])",
+    )])
+    .save(&pc);
+    let report = pc.import(&file).unwrap();
+    assert_eq!(
+        report.notes,
+        [Note::MissingApplet("org.example.Tool".to_owned())]
+    );
+    assert_eq!(
+        pc.get("fun.wmde.Panel.Panel/v1/plugins_center").as_deref(),
+        Some("Some([\"fun.wmde.AppList\"])")
+    );
 }
 
 #[test]
@@ -1065,6 +1233,31 @@ fn old_snapshots_of_imports_go_and_those_of_the_user_stay() {
         .unwrap();
     snapshots::restore(&pc.dirs, NOW, &oldest.path).unwrap();
     assert!(oldest.path.exists());
+}
+
+#[test]
+fn with_the_clock_set_back_the_new_snapshot_stays() {
+    let pc = lived_in("anna");
+    let (file, _) = pc.export();
+    for nth in 1..=5 {
+        let later = Forged::new(&[]).manifest(|manifest| {
+            manifest.kind = Kind::BeforeImport;
+            manifest.created = format!("2999-01-0{nth}T00:00:00.000Z");
+        });
+        let snapshots = pc.dirs.data.join("wmde/snapshots");
+        fs::create_dir_all(&snapshots).unwrap();
+        fs::rename(later.save(&pc), snapshots.join(format!("{nth}.zip"))).unwrap();
+    }
+    let before = pc.settings();
+    pc.set("fun.wmde.Comp/v1/autotile", "true");
+    pc.import(&file).unwrap();
+    let list = pc.snapshots();
+    let made = list
+        .iter()
+        .find(|one| !one.created.starts_with("2999"))
+        .unwrap();
+    snapshots::restore(&pc.dirs, NOW, &made.path).unwrap();
+    assert_ne!(pc.settings(), before);
 }
 
 #[test]

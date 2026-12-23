@@ -10,7 +10,7 @@ use zip::ZipArchive;
 
 use crate::commands::{self, Command};
 use crate::keys::{self, Entry};
-use crate::manifest::{self, Head, Kind, Manifest};
+use crate::manifest::{self, Head, Key, Kind, Manifest};
 use crate::migrations::{self, MIGRATIONS};
 use crate::pictures::{self, Unpacked};
 use crate::text::Unpacker;
@@ -33,7 +33,9 @@ pub struct Archive {
     pub created: String,
     /// What the archive holds and is not taken from it.
     pub notes: Vec<Note>,
+    /// Empty for a snapshot of this machine.
     pub(crate) commands: Vec<Command>,
+    pub(crate) left_out: Vec<Key>,
     /// Their texts still have the tokens.
     pub(crate) entries: Vec<Entry>,
     pub(crate) pictures: Vec<Unpacked>,
@@ -44,8 +46,22 @@ fn damaged(reason: impl Into<String>) -> Error {
     Error::Damaged(reason.into())
 }
 
-/// Reads an archive made by this version of the stack or an older one.
+/// Reads a file from elsewhere, made by this version of the stack or an older one.
 pub fn open(dirs: &Dirs, stack: Version, path: &Path) -> Result<Archive, Error> {
+    let (mut archive, here) = read(dirs, stack, path)?;
+    archive.commands = commands::all(&here)?;
+    Ok(archive)
+}
+
+/// Reads a snapshot. Its commands were here before, so nothing about them stops it from coming
+/// back.
+pub fn open_own(dirs: &Dirs, stack: Version, path: &Path) -> Result<Archive, Error> {
+    Ok(read(dirs, stack, path)?.0)
+}
+
+/// Reads and checks an archive. Its settings come twice: as they are in it, and in terms of this
+/// machine.
+fn read(dirs: &Dirs, stack: Version, path: &Path) -> Result<(Archive, Vec<Entry>), Error> {
     let mut files = Files::open(path)?;
     let manifest = files.manifest(stack)?;
     let made_by = parse_version(&manifest.stack)?;
@@ -81,10 +97,6 @@ pub fn open(dirs: &Dirs, stack: Version, path: &Path) -> Result<Archive, Error> 
             text,
         });
     }
-    // A command that cannot be shown must not come in.
-    if let Some(entry) = here.iter().find(|entry| !commands::is_readable(entry)) {
-        return Err(damaged(format!("{}: not readable", entry.key.path())));
-    }
 
     migrations::migrate(&mut entries, made_by, MIGRATIONS);
     migrations::migrate(&mut here, made_by, MIGRATIONS);
@@ -102,16 +114,18 @@ pub fn open(dirs: &Dirs, stack: Version, path: &Path) -> Result<Archive, Error> 
     entries.retain(&mut included);
     here.retain(|entry| rules::is_included(&entry.key.id, &entry.key.key));
 
-    Ok(Archive {
+    let archive = Archive {
         kind: manifest.kind,
         stack: made_by,
         created: manifest.created,
         notes,
-        commands: here.iter().flat_map(commands::of).collect(),
+        commands: Vec::new(),
+        left_out: manifest.left_out,
         entries,
         pictures,
         _aside: aside,
-    })
+    };
+    Ok((archive, here))
 }
 
 /// Reads the list of an archive and none of the rest.
@@ -290,7 +304,7 @@ fn names(zip: &mut ZipArchive<File>) -> Result<BTreeMap<String, usize>, Error> {
 }
 
 /// Whether a path stays inside and is written the only way it can be.
-fn is_plain(path: &str) -> bool {
+pub fn is_plain(path: &str) -> bool {
     path.split('/').all(|part| {
         !part.is_empty()
             && part != "."

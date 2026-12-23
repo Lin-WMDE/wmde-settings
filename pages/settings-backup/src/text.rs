@@ -291,6 +291,14 @@ fn starts_path(before: &str) -> bool {
     let Some(last) = before.chars().next_back() else {
         return true;
     };
+    // An option with its value glued on, `-I/home/anna/include`.
+    let word = before
+        .rsplit(|ch: char| ch.is_whitespace() || matches!(ch, '"' | '\''))
+        .next()
+        .unwrap_or_default();
+    if word.len() == 2 && word.starts_with('-') && last.is_ascii_alphabetic() {
+        return true;
+    }
     match last {
         '/' => before.ends_with("file://"),
         // A list of directories, `/usr/bin:/home/anna/bin`, and not `server:/home/anna`.
@@ -334,15 +342,14 @@ fn without_passwords(text: &str) -> Option<(String, usize)> {
 
     let mut out = String::with_capacity(text.len());
     let mut count = 0;
-    let mut rest = text;
-    while let Some(found) = rest.find(SEPARATOR) {
-        let (before, after) = rest.split_at(found + SEPARATOR.len());
-        out.push_str(before);
-        rest = after;
+    let mut done = 0;
+    while let Some(found) = text[done..].find(SEPARATOR) {
+        let scheme_end = done + found;
+        let start = scheme_end + SEPARATOR.len();
+        out.push_str(&text[done..start]);
+        done = start;
 
-        let word = &after[..after
-            .find(|ch: char| ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | '<' | '>'))
-            .unwrap_or(after.len())];
+        let word = address(&text[..scheme_end], &text[start..]);
         let authority = &word[..word.find(['/', '?', '#']).unwrap_or(word.len())];
         let at = authority.rfind('@').or_else(|| {
             // A password may hold a slash nobody encoded. A colon followed by anything but a
@@ -360,12 +367,36 @@ fn without_passwords(text: &str) -> Option<(String, usize)> {
             && let Some(colon) = word[..at].find(':')
         {
             out.push_str(&word[..colon]);
-            rest = &after[at..];
+            done = start + at;
             count += 1;
         }
     }
-    out.push_str(rest);
+    out.push_str(&text[done..]);
     (count > 0).then_some((out, count))
+}
+
+/// The address `after` starts with, past its scheme, which `before` ends with. What it is
+/// enclosed in says where it ends: a password may hold a quote or a space nobody encoded.
+fn address<'a>(before: &str, after: &'a str) -> &'a str {
+    let opening = before
+        .trim_end_matches(|ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+        .chars()
+        .next_back();
+    let end = match opening {
+        // The string is the address and nothing else.
+        None => None,
+        Some('<') => after.find('>'),
+        Some(quote @ ('"' | '\'' | '`')) => {
+            after.match_indices(quote).map(|(at, _)| at).find(|at| {
+                // `'\''` is a quote inside of quotes, and neither of its three ends them.
+                let next = after[at + 1..].chars().next();
+                next.is_none_or(|ch| !ch.is_alphanumeric() && ch != '\\')
+                    && !(quote == '\'' && after[..*at].ends_with('\\'))
+            })
+        }
+        Some(_) => after.find(|ch: char| ch.is_whitespace() || matches!(ch, '<' | '>')),
+    };
+    &after[..end.unwrap_or(after.len())]
 }
 
 /// Turns the texts of an archive into those of this machine.
@@ -478,6 +509,11 @@ mod tests {
                 "foot --config=/home/anna/foot.ini '/home/anna/b c'",
                 "foot --config={wmde:home}/foot.ini '{wmde:home}/b c'",
                 "foot --config=/home/petro/foot.ini '/home/petro/b c'",
+            ),
+            (
+                "cc -I/home/anna/include a-I/home/anna",
+                "cc -I{wmde:home}/include a-I/home/anna",
+                "cc -I/home/petro/include a-I/home/anna",
             ),
             (
                 "PATH=/usr/bin:/home/anna/bin:$HOME/x:/home/anna run",
@@ -637,6 +673,24 @@ mod tests {
             ("ftp://anna:sec@ret@nas/", "ftp://anna@nas/"),
             ("smb://anna:sec/ret@nas/share", "smb://anna@nas/share"),
             ("smb://:secret@nas/", "smb://@nas/"),
+            ("smb://anna:sec'ret@nas/share", "smb://anna@nas/share"),
+            ("smb://anna:sec ret@nas/share", "smb://anna@nas/share"),
+            (
+                "smb://anna:a@one/ smb://b:c@two/",
+                "smb://anna@one/ smb://b@two/",
+            ),
+            (
+                "gio mount \"smb://anna:sec'ret@nas/\"",
+                "gio mount \"smb://anna@nas/\"",
+            ),
+            (
+                "gio mount smb://anna:sec'ret@nas/",
+                "gio mount smb://anna@nas/",
+            ),
+            (
+                "gio mount 'smb://anna:sec'\\''ret@nas/' <smb://a:b@c>",
+                "gio mount 'smb://anna@nas/' <smb://a@c>",
+            ),
             (
                 "sh -c 'curl https://a:b@one/ http://c:d@two/'",
                 "sh -c 'curl https://a@one/ http://c@two/'",
@@ -656,6 +710,8 @@ mod tests {
             "http://localhost:8080/a@b",
             "http://[::1]:8080/a@b",
             "https://example.org/?mail=a:b@c",
+            "curl http://localhost:8080 anna@nas",
+            "curl 'http://localhost:x' 'anna@nas'",
             "network:///",
             "anna:secret@nas",
         ] {

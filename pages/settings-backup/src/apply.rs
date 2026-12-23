@@ -15,9 +15,14 @@ use crate::text::Unpacker;
 use crate::version::Version;
 use crate::{Dirs, Error, Note, at, rules, snapshots};
 
-/// Names the snapshot an unfinished import goes back to. It is there only while one runs.
+/// Names the snapshot an unfinished import goes back to. It is there only while one runs. Every
+/// failed attempt to go back adds an empty line.
 const MARKER: &str = ".importing";
 const LOCK: &str = ".lock";
+
+/// How many starts try to go back. A failure that lasts would otherwise take away what the user
+/// changed since, each time.
+const ATTEMPTS: usize = 3;
 
 /// What came of an import.
 #[derive(Clone, Debug, Default)]
@@ -48,27 +53,24 @@ pub fn import(
     }
     let mut notes = archive.notes.clone();
     notes.extend(adapt::adapt(&mut ready.entries, dirs, machine));
-    let defaults = ready.apply(dirs, stack, None)?;
+    let applied = ready.apply(dirs, stack, None)?;
     // The looks were brought from where these had run. Here they would take them for old ones.
     if let Err(why) = cosmic_theme_bundle_config::mark_migrated(&dirs.state.join("wmde")) {
         tracing::warn!(%why, "the themes will be migrated once more");
     }
-    Ok(Report { notes, defaults })
+    Ok(applied.report(notes))
 }
 
 /// Goes back to a snapshot, keeping what is here now as another one.
 pub fn restore(dirs: &Dirs, stack: Version, snapshot: &Path) -> Result<Report, Error> {
     let _lock = lock(dirs)?;
-    let archive = archive::open(dirs, stack, snapshot)?;
-    let defaults = Ready::new(dirs, &archive)?.apply(dirs, stack, Some(snapshot))?;
-    Ok(Report {
-        notes: archive.notes.clone(),
-        defaults,
-    })
+    let archive = archive::open_own(dirs, stack, snapshot)?;
+    let applied = Ready::new(dirs, &archive)?.apply(dirs, stack, Some(snapshot))?;
+    Ok(applied.report(archive.notes.clone()))
 }
 
 /// Undoes an import the machine or the program did not live to finish. Returns nothing if there
-/// was none.
+/// was none. What is here now is kept as one more snapshot: the user may have gone on with it.
 pub fn recover(dirs: &Dirs, stack: Version) -> Option<Result<(), Error>> {
     snapshots::sweep(dirs);
     let marker = snapshots::dir(dirs).join(MARKER);
@@ -77,18 +79,37 @@ pub fn recover(dirs: &Dirs, stack: Version) -> Option<Result<(), Error>> {
     }
     // An import that is running has the lock, and is not unfinished.
     let _lock = lock(dirs).ok()?;
+    let text = match fs::read_to_string(&marker) {
+        Ok(text) => text,
+        Err(why) => return Some(Err(Error::Io(marker, why))),
+    };
+    let snapshot = snapshots::dir(dirs).join(text.trim_end_matches('\n'));
     let undone = (|| {
-        let name = fs::read_to_string(&marker).map_err(at(&marker))?;
-        if name.contains('/') || name.is_empty() || name.starts_with('.') {
+        if snapshot.parent() != marker.parent() || !snapshot.is_file() {
             return Err(Error::Damaged(
-                "the mark of an import names no file".to_owned(),
+                "the mark of an import names no snapshot".to_owned(),
             ));
         }
-        undo(dirs, stack, &snapshots::dir(dirs).join(name))
+        let archive = archive::open_own(dirs, stack, &snapshot)?;
+        let (now, _) = snapshots::make(dirs, stack, Kind::BeforeImport)?;
+        undo(dirs, &archive)?;
+        snapshots::prune(dirs, &[&snapshot, &now]);
+        Ok(())
     })();
-    // A snapshot that cannot be used now will not be usable later.
-    if let Err(why) = fs::remove_file(&marker) {
-        tracing::error!(%why, "the mark of an unfinished import is still there");
+    let attempts = text.matches('\n').count() + 1;
+    let marked = match &undone {
+        // The disk may have room at the next start.
+        Err(Error::Io(..) | Error::Config(_) | Error::TooMuch(_)) if attempts < ATTEMPTS => {
+            File::options()
+                .append(true)
+                .open(&marker)
+                .and_then(|mut file| file.write_all(b"\n"))
+        }
+        // A snapshot that cannot be used now will not be usable later.
+        Ok(()) | Err(_) => fs::remove_file(&marker),
+    };
+    if let Err(why) = marked {
+        tracing::error!(%why, "the mark of an unfinished import stays as it is");
     }
     Some(undone)
 }
@@ -107,6 +128,27 @@ pub fn lock(dirs: &Dirs) -> Result<File, Error> {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err(Error::Busy),
         Err(TryLockError::Error(why)) => Err(Error::Io(path, why)),
+    }
+}
+
+/// What replacing the settings did beside that.
+struct Applied {
+    /// Some settings became defaults.
+    defaults: bool,
+    /// What is here now, could not go into the snapshot, and so stayed.
+    untouched: Vec<Key>,
+}
+
+impl Applied {
+    fn report(self, mut notes: Vec<Note>) -> Report {
+        notes.extend(self.untouched.into_iter().map(|key| Note::UntouchedKey {
+            id: key.id,
+            key: key.key,
+        }));
+        Report {
+            notes,
+            defaults: self.defaults,
+        }
     }
 }
 
@@ -159,28 +201,34 @@ impl Ready {
         }
     }
 
-    /// Keeps the current settings, then replaces them. Returns whether some became defaults.
-    fn apply(self, dirs: &Dirs, stack: Version, source: Option<&Path>) -> Result<bool, Error> {
-        let snapshot = match snapshots::make(dirs, stack, Kind::BeforeImport)
-            .and_then(|snapshot| mark(dirs, &snapshot).map(|()| snapshot))
+    /// Keeps the current settings, then replaces them.
+    fn apply(self, dirs: &Dirs, stack: Version, source: Option<&Path>) -> Result<Applied, Error> {
+        let (snapshot, untouched) = match snapshots::make(dirs, stack, Kind::BeforeImport)
+            .and_then(|(snapshot, kept)| mark(dirs, &snapshot).map(|()| (snapshot, kept.left_out)))
         {
-            Ok(snapshot) => snapshot,
+            Ok(made) => made,
             Err(why) => {
                 self.placed.undo();
                 return Err(why);
             }
         };
         let marker = snapshots::dir(dirs).join(MARKER);
-        match replace(dirs, &self.entries) {
+        match replace(dirs, &self.entries, &untouched) {
             Ok(defaults) => {
                 fs::remove_file(&marker).map_err(at(&marker))?;
-                snapshots::prune(dirs, source);
-                Ok(defaults)
+                let spared: Vec<&Path> = source.into_iter().chain([snapshot.as_path()]).collect();
+                snapshots::prune(dirs, &spared);
+                Ok(Applied {
+                    defaults,
+                    untouched,
+                })
             }
             Err(why) => {
                 tracing::error!(%why, "the import failed, going back");
                 self.placed.undo();
-                if let Err(undo) = undo(dirs, stack, &snapshot) {
+                let undone = archive::open_own(dirs, stack, &snapshot)
+                    .and_then(|archive| undo(dirs, &archive));
+                if let Err(undo) = undone {
                     // With the mark there, the next start tries again.
                     return Err(Error::NotUndone {
                         import: Box::new(why),
@@ -206,19 +254,24 @@ fn mark(dirs: &Dirs, snapshot: &Path) -> Result<(), Error> {
     .map_err(at(marker))
 }
 
-fn undo(dirs: &Dirs, stack: Version, snapshot: &Path) -> Result<(), Error> {
-    let archive = archive::open(dirs, stack, snapshot)?;
-    replace(dirs, &Ready::new(dirs, &archive)?.entries)?;
+fn undo(dirs: &Dirs, snapshot: &Archive) -> Result<(), Error> {
+    let ready = Ready::new(dirs, snapshot)?;
+    replace(dirs, &ready.entries, &snapshot.left_out)?;
     Ok(())
 }
 
 /// Makes the settings of the user these and no others. New values go first, so that a program
-/// reading in between sees one of the two and not a default. Keys archives do not hold stay.
-fn replace(dirs: &Dirs, entries: &[Entry]) -> Result<bool, Error> {
+/// reading in between sees one of the two and not a default. Keys archives do not hold stay, and
+/// so do the `untouched`: no snapshot has them, so they could not come back. Returns whether some
+/// settings became defaults.
+fn replace(dirs: &Dirs, entries: &[Entry], untouched: &[Key]) -> Result<bool, Error> {
     let there: BTreeMap<Key, PathBuf> = keys::list(&dirs.keys())?.into_iter().collect();
-    let mut kept = BTreeSet::new();
+    let mut kept: BTreeSet<&Key> = untouched.iter().collect();
     for entry in entries {
         debug_assert!(rules::is_included(&entry.key.id, &entry.key.key));
+        if untouched.contains(&entry.key) {
+            continue;
+        }
         kept.insert(&entry.key);
         // Every write is news to the programs watching, so what is the same is not written.
         let same = there

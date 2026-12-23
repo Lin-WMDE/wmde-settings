@@ -27,6 +27,9 @@ pub struct Manifest {
     pub created: String,
     pub kind: Kind,
     pub keys: Vec<Key>,
+    /// Keys that were there and could not go in. Going back to a snapshot leaves them alone.
+    #[serde(default)]
+    pub left_out: Vec<Key>,
     pub files: Vec<Carried>,
 }
 

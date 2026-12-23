@@ -9,7 +9,7 @@ use cosmic_bg_config::{Entry as Background, Source};
 
 use crate::keys::Entry;
 use crate::manifest::{DATA, WALLPAPERS};
-use crate::{Dirs, Error, Note, at, limits};
+use crate::{Dirs, Error, Note, archive, at, limits};
 
 /// What the wallpaper daemon reads. Nothing else is taken out of an archive.
 const EXTENSIONS: [&str; 9] = [
@@ -151,17 +151,13 @@ fn carried(path: &Path, place: &str, left: u64) -> Option<Vec<Picture>> {
 
 /// Whether a path under `data/` is one of a picture: `wallpapers/<number>/<name>...`.
 pub fn is_place(place: &str) -> bool {
-    let mut parts = place.split('/');
-    let numbered = parts.next() == Some(WALLPAPERS)
+    let mut parts = place.splitn(3, '/');
+    parts.next() == Some(WALLPAPERS)
         && parts.next().is_some_and(|number| {
             !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-        });
-    let mut depth = 0;
-    let plain = parts.all(|part| {
-        depth += 1;
-        !part.is_empty() && part != "." && part != ".." && !part.chars().any(char::is_control)
-    });
-    numbered && plain && depth > 0 && is_picture(Path::new(place))
+        })
+        && parts.next().is_some_and(archive::is_plain)
+        && is_picture(Path::new(place))
 }
 
 /// A picture taken out of an archive and not put anywhere yet.
@@ -398,6 +394,7 @@ mod tests {
             "wallpapers/1/a.desktop",
             "wallpapers/1/jpg",
             "wallpapers/1/a\n.jpg",
+            "wallpapers/1/a\\b.jpg",
             "icons/1/a.jpg",
             "/wallpapers/1/a.jpg",
         ] {

@@ -4,9 +4,9 @@
 //! someone else brings theirs, so they are listed for the user before an import and can be left
 //! out. Whoever adds a key that holds a command adds it here.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use cosmic_comp_config::{EavesdroppingKeyboardMode, XwaylandEavesdropping};
 use cosmic_settings_config::shortcuts::action::System;
@@ -16,7 +16,7 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::keys::{self, Entry};
-use crate::{Dirs, Error, rules};
+use crate::{Dirs, Error, limits, rules};
 
 /// Something an archive would have this machine do.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,32 +33,61 @@ pub enum Trigger {
     /// A system action. Some of them run by themselves: the screen lock and suspend, on idle.
     System(System),
     /// A menu item of Files, by its name.
-    FileAction(String),
+    FileAction(Arc<str>),
     /// Opening a terminal with a profile, by its name.
     Terminal(String),
     /// Not a command: X11 programs may watch the keyboard or the pointer.
     KeyCapture,
 }
 
+impl Command {
+    /// How much there is to show of it.
+    fn len(&self) -> usize {
+        let name = match &self.trigger {
+            Trigger::FileAction(name) => name.len(),
+            Trigger::Terminal(name) => name.len(),
+            Trigger::Shortcut(_) | Trigger::System(_) | Trigger::KeyCapture => 0,
+        };
+        self.text.len() + name
+    }
+}
+
+/// How many spaces in a row are shown as they are. More could push the rest out of sight.
+const SPACES: usize = 4;
+
 /// A text from a file of someone else, with nothing in it that hides or reorders the rest of it.
 #[must_use]
 pub fn shown(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
-    for ch in text.chars() {
-        // Invisible are the zero-width and joining characters, the marks and overrides of the
-        // text direction, and the tags.
-        let hides = ch.is_control()
-            || matches!(ch,
-                '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
-                | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}');
-        if hides {
+    let mut rest = text;
+    while let Some(ch) = rest.chars().next() {
+        let spaces = rest.len() - rest.trim_start_matches(' ').len();
+        if spaces > SPACES {
+            shown.push_str(&format!("\\u{{20}}{{{spaces}}}"));
+            rest = &rest[spaces..];
+            continue;
+        }
+        if hides(ch) {
             shown.extend(ch.escape_unicode());
         } else {
             shown.push(ch);
         }
+        rest = &rest[ch.len_utf8()..];
     }
     shown
+}
+
+/// Whether a character shows nothing of itself: blanks other than the space, the marks and
+/// overrides of the text direction, and what Unicode calls default ignorable.
+fn hides(ch: char) -> bool {
+    ch.is_control()
+        || (ch.is_whitespace() && ch != ' ')
+        || matches!(ch,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 /// The keys that hold commands.
@@ -98,8 +127,8 @@ struct Profile {
     command: String,
 }
 
-#[derive(Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-struct ProfileId(u64);
+/// The profiles of the terminal. By what it numbers them is its own business.
+type Profiles = Pairs<Box<RawValue>, Box<RawValue>>;
 
 /// A map in the order it is written, with the parts nobody here looks into kept as they are.
 struct Pairs<K, V>(Vec<(K, V)>);
@@ -140,8 +169,25 @@ pub fn is_readable(entry: &Entry) -> bool {
 }
 
 /// The commands of a key.
-pub fn of(entry: &Entry) -> Vec<Command> {
+fn of(entry: &Entry) -> Vec<Command> {
     read(entry).unwrap_or_default()
+}
+
+/// The commands of settings that go from one machine to another. One that cannot be shown must
+/// not get through, and neither must more of them than anybody would read.
+pub fn all(entries: &[Entry]) -> Result<Vec<Command>, Error> {
+    let mut commands = Vec::new();
+    let mut size = 0;
+    for entry in entries {
+        let own = read(entry)
+            .ok_or_else(|| Error::Damaged(format!("{}: not readable", entry.key.path())))?;
+        size += own.iter().map(Command::len).sum::<usize>();
+        commands.extend(own);
+        if commands.len() > limits::COMMANDS || size > limits::COMMANDS_TEXT {
+            return Err(Error::TooMuch("commands"));
+        }
+    }
+    Ok(commands)
 }
 
 fn read(entry: &Entry) -> Option<Vec<Command>> {
@@ -164,10 +210,11 @@ fn read(entry: &Entry) -> Option<Vec<Command>> {
             .map(|action| of_file_action(action))
             .collect::<Option<Vec<_>>>()?
             .concat(),
-        Holder::Profiles => ron::from_str::<BTreeMap<ProfileId, Box<RawValue>>>(text)
+        Holder::Profiles => ron::from_str::<Profiles>(text)
             .ok()?
-            .values()
-            .map(|profile| of_profile(profile))
+            .0
+            .iter()
+            .map(|(_, profile)| of_profile(profile))
             .collect::<Option<Vec<_>>>()?
             .concat(),
         Holder::KeyCapture => of_key_capture(ron::from_str(text).ok()?),
@@ -201,11 +248,12 @@ fn of_system_action(action: &RawValue, command: &str) -> Option<Command> {
 
 fn of_file_action(action: &RawValue) -> Option<Vec<Command>> {
     let FileAction { name, steps } = action.into_rust().ok()?;
+    let name = Arc::<str>::from(name);
     Some(
         steps
             .into_iter()
             .map(|text| Command {
-                trigger: Trigger::FileAction(name.clone()),
+                trigger: Trigger::FileAction(Arc::clone(&name)),
                 text,
             })
             .collect(),
@@ -302,9 +350,9 @@ pub fn refuse(entries: &mut Vec<Entry>, refused: &[Command]) -> Result<(), Error
                 pretty(&list)
             }
             Some(Holder::Profiles) => {
-                let mut map: BTreeMap<ProfileId, Box<RawValue>> =
-                    ron::from_str(text).map_err(|why| unreadable(&why))?;
-                map.retain(|_, profile| !of_profile(profile).iter().flatten().any(is_refused));
+                let mut map: Profiles = ron::from_str(text).map_err(|why| unreadable(&why))?;
+                map.0
+                    .retain(|(_, profile)| !of_profile(profile).iter().flatten().any(is_refused));
                 pretty(&map)
             }
             Some(Holder::KeyCapture) | None => continue,
@@ -327,5 +375,9 @@ mod tests {
         assert_eq!(shown("echo 'привіт' | tee ~/a"), "echo 'привіт' | tee ~/a");
         assert_eq!(shown("ls\n\trm"), "ls\\u{a}\\u{9}rm");
         assert_eq!(shown("a\u{202e}b\u{200b}c"), "a\\u{202e}b\\u{200b}c");
+        assert_eq!(shown("a    b     c"), "a    b\\u{20}{5}c");
+        for blank in ['\u{a0}', '\u{3000}', '\u{3164}', '\u{115f}', '\u{2800}'] {
+            assert!(!shown(&format!("a{blank}b")).contains(blank));
+        }
     }
 }

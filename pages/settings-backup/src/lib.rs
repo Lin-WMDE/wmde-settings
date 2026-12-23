@@ -44,6 +44,9 @@ pub(crate) mod limits {
     pub const PICTURES: u64 = 512 * 1024 * 1024;
     /// Pictures of one folder shown as a slideshow.
     pub const FOLDER: usize = 2_000;
+    /// All commands are listed on the screen for the user to read.
+    pub const COMMANDS: usize = 1_000;
+    pub const COMMANDS_TEXT: usize = 256 * 1024;
 }
 
 /// The directories the settings of one user live in.
@@ -112,6 +115,11 @@ pub enum Note {
         id: String,
         key: String,
     },
+    /// The key could not go into the snapshot, so it was not replaced either.
+    UntouchedKey {
+        id: String,
+        key: String,
+    },
     /// The archive holds a key that is not taken from archives.
     ExcludedKey {
         id: String,
@@ -138,6 +146,8 @@ pub enum Error {
     NotSettings,
     /// An archive of settings that does not hold together. The reason is for the log.
     Damaged(String),
+    /// There is more of this than an archive may hold.
+    TooMuch(&'static str),
     Io(PathBuf, io::Error),
     Config(cosmic_config::Error),
     /// Another import is running.
@@ -157,6 +167,7 @@ impl fmt::Display for Error {
             Self::Newer(version) => write!(f, "the archive was made by WMDE {version:.32}"),
             Self::NotSettings => f.write_str("the file is not an archive of WMDE settings"),
             Self::Damaged(reason) => write!(f, "the archive is damaged: {reason}"),
+            Self::TooMuch(what) => write!(f, "too many {what} for one archive"),
             Self::Io(path, why) => write!(f, "{}: {why}", path.display()),
             Self::Config(why) => why.fmt(f),
             Self::Busy => f.write_str("another import is running"),

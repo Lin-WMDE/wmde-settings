@@ -8,7 +8,7 @@ use cosmic_config::{Config, ConfigSet};
 use ron::value::RawValue;
 
 use crate::manifest::Key;
-use crate::{Dirs, Error, Note, at, limits, rules};
+use crate::{Dirs, Error, at, limits, rules};
 
 /// A key and its RON text.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -33,29 +33,27 @@ pub fn is_ron(text: &str) -> bool {
     RawValue::from_ron(text).is_ok()
 }
 
-/// Every key of the user that belongs in an archive, in a fixed order.
-pub fn read(dirs: &Dirs) -> Result<(Vec<Entry>, Vec<Note>), Error> {
+/// Every key of the user that belongs in an archive, in a fixed order, and those of them that
+/// are not readable.
+pub fn read(dirs: &Dirs) -> Result<(Vec<Entry>, Vec<Key>), Error> {
     read_from(&dirs.keys())
 }
 
-pub fn read_from(root: &Path) -> Result<(Vec<Entry>, Vec<Note>), Error> {
+pub fn read_from(root: &Path) -> Result<(Vec<Entry>, Vec<Key>), Error> {
     let mut entries = Vec::new();
-    let mut notes = Vec::new();
+    let mut unreadable = Vec::new();
     for (key, path) in list(root)? {
         match read_text(&path) {
             Ok(Some(text)) => entries.push(Entry { key, text }),
             Ok(None) => {
                 tracing::warn!(path = %path.display(), "a key is not readable as a setting");
-                notes.push(Note::UnreadableKey {
-                    id: key.id,
-                    key: key.key,
-                });
+                unreadable.push(key);
             }
             Err(why) => return Err(Error::Io(path, why)),
         }
     }
     entries.sort_by(|a, b| a.key.cmp(&b.key));
-    Ok((entries, notes))
+    Ok((entries, unreadable))
 }
 
 /// The keys under a directory of configs, with their files.

@@ -6,9 +6,10 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::collect::{self, Exported};
 use crate::manifest::Kind;
 use crate::version::Version;
-use crate::{Dirs, Error, apply, archive, at, collect};
+use crate::{Dirs, Error, Note, apply, archive, at};
 
 pub use crate::apply::restore;
 
@@ -44,14 +45,13 @@ pub(crate) fn make_dir(dirs: &Dirs) -> Result<PathBuf, Error> {
     Ok(dir)
 }
 
-/// Keeps the current settings as a snapshot of the user.
-pub fn create(dirs: &Dirs, stack: Version) -> Result<(), Error> {
+/// Keeps the current settings as a snapshot of the user. Returns what did not go in.
+pub fn create(dirs: &Dirs, stack: Version) -> Result<Vec<Note>, Error> {
     let _lock = apply::lock(dirs)?;
-    make(dirs, stack, Kind::Snapshot)?;
-    Ok(())
+    Ok(make(dirs, stack, Kind::Snapshot)?.1.notes)
 }
 
-pub(crate) fn make(dirs: &Dirs, stack: Version, kind: Kind) -> Result<PathBuf, Error> {
+pub(crate) fn make(dirs: &Dirs, stack: Version, kind: Kind) -> Result<(PathBuf, Exported), Error> {
     let dir = make_dir(dirs)?;
     let now = jiff::Timestamp::now().strftime("%Y-%m-%dT%H-%M-%S%.3fZ");
     let mut path = dir.join(format!("{now}.zip"));
@@ -60,8 +60,8 @@ pub(crate) fn make(dirs: &Dirs, stack: Version, kind: Kind) -> Result<PathBuf, E
         path = dir.join(format!("{now}-{nth}.zip"));
         nth += 1;
     }
-    collect::write(dirs, stack, kind, &path)?;
-    Ok(path)
+    let written = collect::write(dirs, stack, kind, &path)?;
+    Ok((path, written))
 }
 
 /// The snapshots, the newest first. One that cannot be read is not shown.
@@ -126,8 +126,9 @@ pub(crate) fn sweep(dirs: &Dirs) {
     }
 }
 
-/// Drops the oldest snapshots made before imports, sparing the one just gone back to.
-pub(crate) fn prune(dirs: &Dirs, spared: Option<&Path>) {
+/// Drops the oldest snapshots made before imports. Spared are the one just gone back to and the
+/// one just made: with the clock set back it may look like the oldest.
+pub(crate) fn prune(dirs: &Dirs, spared: &[&Path]) {
     let snapshots = match list(dirs) {
         Ok(snapshots) => snapshots,
         Err(why) => {
@@ -139,7 +140,7 @@ pub(crate) fn prune(dirs: &Dirs, spared: Option<&Path>) {
         .iter()
         .filter(|snapshot| snapshot.kind == Kind::BeforeImport)
         .skip(KEPT)
-        .filter(|snapshot| spared != Some(snapshot.path.as_path()))
+        .filter(|snapshot| !spared.contains(&snapshot.path.as_path()))
     {
         if let Err(why) = remove(snapshot) {
             tracing::warn!(%why, "an old snapshot is not removed");

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use cosmic::dialog::file_chooser::{self, FileFilter};
+use cosmic::iced::core::text::Wrapping;
 use cosmic::iced::{Alignment, Length};
 use cosmic::widget::{self, button, icon, settings, text};
 use cosmic::{Apply, Element, Task};
@@ -40,7 +41,7 @@ pub enum Message {
     /// The file was read and checked, nothing is changed yet.
     Opened(Outcome<Arc<Incoming>>),
     Create,
-    Created(Outcome<()>),
+    Created(Outcome<Vec<Note>>),
     Restore(Snapshot),
     Remove(Snapshot),
     Removed(Outcome<()>),
@@ -270,10 +271,16 @@ impl Page {
 
             Message::Created(outcome) => {
                 self.busy = false;
-                if let Err(why) = outcome {
-                    self.fail(fl!("settings-backup-snapshots", "create-failed"), &why);
+                match outcome {
+                    Ok(notes) if notes.is_empty() => return load().map(Into::into),
+                    Ok(notes) => self.tell(
+                        fl!("settings-backup-snapshots", "created"),
+                        fl!("settings-backup-snapshots", "incomplete"),
+                        notes.iter().map(note).collect(),
+                    ),
+                    Err(why) => self.fail(fl!("settings-backup-snapshots", "create-failed"), &why),
                 }
-                return load().map(Into::into);
+                return Task::batch([self.show(), load().map(Into::into)]);
             }
 
             Message::Restore(snapshot) => self.dialog = Some(Dialog::Restore(snapshot)),
@@ -535,6 +542,7 @@ fn reason(why: &Error) -> (String, Vec<String>) {
         ),
         Error::NotSettings => (fl!("settings-backup-error", "not-settings"), Vec::new()),
         Error::Damaged(_) => (fl!("settings-backup-error", "damaged"), detail()),
+        Error::TooMuch(_) => (fl!("settings-backup-error", "too-much"), detail()),
         Error::Busy => (fl!("settings-backup-error", "busy"), Vec::new()),
         Error::Undone(_) => (fl!("settings-backup-error", "undone"), detail()),
         Error::NotUndone { .. } => (fl!("settings-backup-error", "not-undone"), detail()),
@@ -548,6 +556,11 @@ fn note(note: &Note) -> String {
         Note::UnreadableKey { id, key } => fl!(
             "settings-backup-note",
             "unreadable",
+            key = shown(&format!("{id}/{key}"))
+        ),
+        Note::UntouchedKey { id, key } => fl!(
+            "settings-backup-note",
+            "untouched",
             key = shown(&format!("{id}/{key}"))
         ),
         Note::ExcludedKey { id, key } => fl!(
@@ -589,8 +602,9 @@ fn command_list(commands: &[Command]) -> Element<'_, Message> {
     let spacing = cosmic::theme::spacing();
     let rows = commands.iter().map(|command| {
         widget::column::with_capacity(2)
-            .push(text::body(trigger(&command.trigger)))
-            .push(text::monotext(shown(&command.text)))
+            .push(text::body(trigger(&command.trigger)).wrapping(Wrapping::WordOrGlyph))
+            // A word longer than the line would be cut at its edge, with no sign of the rest.
+            .push(text::monotext(shown(&command.text)).wrapping(Wrapping::WordOrGlyph))
             .width(Length::Fill)
             .into()
     });
@@ -607,11 +621,12 @@ fn command_list(commands: &[Command]) -> Element<'_, Message> {
 
 fn detail_list(details: &[String]) -> Element<'_, Message> {
     scrolled(
-        widget::column::with_children(
-            details
-                .iter()
-                .map(|detail| text::caption(detail.as_str()).width(Length::Fill).into()),
-        )
+        widget::column::with_children(details.iter().map(|detail| {
+            text::caption(detail.as_str())
+                .wrapping(Wrapping::WordOrGlyph)
+                .width(Length::Fill)
+                .into()
+        }))
         .spacing(cosmic::theme::spacing().space_xxs)
         .into(),
     )

@@ -4,6 +4,7 @@
 //! exactly to what was here.
 
 use std::collections::BTreeSet;
+use std::fs;
 
 use cosmic_theme::FontConfig;
 use serde::{Deserialize, Serialize};
@@ -66,7 +67,7 @@ enum Output {
 /// Fits the settings to this machine and tells what did not fit.
 pub fn adapt(entries: &mut Vec<Entry>, dirs: &Dirs, machine: &Machine) -> Vec<Note> {
     let mut notes = Vec::new();
-    let programs = programs(dirs);
+    let installed = applets(dirs);
     for entry in entries.iter_mut() {
         if !entry.key.id.starts_with(PANEL) {
             continue;
@@ -74,7 +75,7 @@ pub fn adapt(entries: &mut Vec<Entry>, dirs: &Dirs, machine: &Machine) -> Vec<No
         let text = match entry.key.key.as_str() {
             "output" => on_a_monitor(entry, machine, &mut notes),
             "plugins_center" => entry.value::<Option<Vec<String>>>().map(|mut applets| {
-                keep_installed(applets.as_mut(), &programs, &mut notes);
+                keep_installed(applets.as_mut(), &installed, &mut notes);
                 ron::ser::to_string(&applets)
             }),
             "plugins_wings" => {
@@ -82,8 +83,8 @@ pub fn adapt(entries: &mut Vec<Entry>, dirs: &Dirs, machine: &Machine) -> Vec<No
                     .value::<Option<(Vec<String>, Vec<String>)>>()
                     .map(|mut wings| {
                         if let Some((left, right)) = &mut wings {
-                            keep_installed(Some(left), &programs, &mut notes);
-                            keep_installed(Some(right), &programs, &mut notes);
+                            keep_installed(Some(left), &installed, &mut notes);
+                            keep_installed(Some(right), &installed, &mut notes);
                         }
                         ron::ser::to_string(&wings)
                     })
@@ -124,22 +125,23 @@ fn on_a_monitor(
 
 fn keep_installed(
     applets: Option<&mut Vec<String>>,
-    programs: &BTreeSet<String>,
+    installed: &BTreeSet<String>,
     notes: &mut Vec<Note>,
 ) {
     if let Some(applets) = applets {
         applets.retain(|applet| {
-            let installed = programs.contains(applet);
-            if !installed {
+            let is_here = installed.contains(applet);
+            if !is_here {
                 notes.push(Note::MissingApplet(applet.clone()));
             }
-            installed
+            is_here
         });
     }
 }
 
-/// The names of the desktop entries, which is what a panel knows its applets by.
-fn programs(dirs: &Dirs) -> BTreeSet<String> {
+/// The names of the desktop entries of applets, which is what a panel knows them by. A panel runs
+/// whatever entry it is told to, so other programs do not count.
+fn applets(dirs: &Dirs) -> BTreeSet<String> {
     dirs.all_data()
         .flat_map(|data| walkdir::WalkDir::new(data.join("applications")).follow_links(true))
         .filter_map(Result::ok)
@@ -148,9 +150,17 @@ fn programs(dirs: &Dirs) -> BTreeSet<String> {
                 .path()
                 .extension()
                 .is_some_and(|extension| extension == "desktop")
+                && fs::read_to_string(entry.path()).is_ok_and(|text| is_applet(&text))
         })
         .filter_map(|entry| Some(entry.path().file_stem()?.to_str()?.to_owned()))
         .collect()
+}
+
+fn is_applet(desktop_entry: &str) -> bool {
+    desktop_entry
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .any(|(key, _)| key.trim() == "X-CosmicApplet")
 }
 
 /// What a setting names and is not here. Without the setting its component has its default.

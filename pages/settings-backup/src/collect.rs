@@ -9,7 +9,7 @@ use zip::{CompressionMethod, ZipWriter};
 
 use crate::commands;
 use crate::keys::{self, Entry};
-use crate::manifest::{self, Carried, FileKind, Kind, Manifest};
+use crate::manifest::{self, Carried, FileKind, Key, Kind, Manifest};
 use crate::pictures::{self, Picture, Pictures};
 use crate::text::Packer;
 use crate::version::Version;
@@ -22,6 +22,7 @@ pub const UNFINISHED: &str = ".wmde-settings-";
 #[derive(Debug)]
 pub struct Exported {
     pub notes: Vec<Note>,
+    pub(crate) left_out: Vec<Key>,
 }
 
 /// Writes the settings to a file to be carried away: with every picture, and without passwords.
@@ -33,7 +34,8 @@ pub fn write(dirs: &Dirs, stack: Version, kind: Kind, target: &Path) -> Result<E
     // A snapshot never leaves the machine: the pictures of a slideshow stay where they are, and
     // without the passwords going back to it would lose them.
     let leaves = kind == Kind::Export;
-    let (mut entries, mut notes) = keys::read(dirs)?;
+    let (entries, mut left_out) = keys::read(dirs)?;
+    let mut notes = Vec::new();
     let pictures = pictures::collect(dirs, &entries, leaves);
     notes.extend(pictures.notes.iter().cloned());
 
@@ -45,7 +47,7 @@ pub fn write(dirs: &Dirs, stack: Version, kind: Kind, target: &Path) -> Result<E
     .with_files(pictures.places.clone());
     let mut size = 0;
     let mut kept = Vec::with_capacity(entries.len());
-    for mut entry in entries.drain(..) {
+    for mut entry in entries {
         match packer.text(&entry.text, pictures::is_about(&entry.key.id)) {
             // The tokens may be longer than what they stand for. A key with commands its
             // component cannot read is not in effect here, and an import would refuse it.
@@ -54,17 +56,23 @@ pub fn write(dirs: &Dirs, stack: Version, kind: Kind, target: &Path) -> Result<E
                 entry.text = text;
                 kept.push(entry);
             }
-            Ok(_) | Err(_) => notes.push(Note::UnreadableKey {
-                id: entry.key.id,
-                key: entry.key.key,
-            }),
+            Ok(_) | Err(_) => left_out.push(entry.key),
         }
     }
+    left_out.sort();
+    notes.extend(left_out.iter().map(|key| Note::UnreadableKey {
+        id: key.id.clone(),
+        key: key.key.clone(),
+    }));
     if packer.passwords > 0 {
         notes.push(Note::PasswordsRemoved(packer.passwords));
     }
     if size > limits::KEYS || kept.len() + pictures.files.len() + 1 > limits::ENTRIES {
-        return Err(Error::Damaged("there are too many settings".to_owned()));
+        return Err(Error::TooMuch("settings"));
+    }
+    if leaves {
+        // What no other machine would take.
+        commands::all(&kept)?;
     }
 
     // A path of a file is not a setting, and has no address with a password in it.
@@ -81,6 +89,7 @@ pub fn write(dirs: &Dirs, stack: Version, kind: Kind, target: &Path) -> Result<E
             .to_string(),
         kind,
         keys: kept.iter().map(|entry| entry.key.clone()).collect(),
+        left_out: left_out.clone(),
         files: pictures
             .files
             .iter()
@@ -94,7 +103,7 @@ pub fn write(dirs: &Dirs, stack: Version, kind: Kind, target: &Path) -> Result<E
     save(target, &manifest, &kept, &pictures)?;
     notes.sort();
     notes.dedup();
-    Ok(Exported { notes })
+    Ok(Exported { notes, left_out })
 }
 
 /// Writes next to the target first: an archive is there whole or not at all. It is readable by
