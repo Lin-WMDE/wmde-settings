@@ -8726,7 +8726,7 @@ version = "0.1.0"
 
 [[package]]
 name = "wmde-settings"
-version = "1.12.3"
+version = "1.12.4"
 dependencies = [
  "accounts-zbus",
  "anyhow",
