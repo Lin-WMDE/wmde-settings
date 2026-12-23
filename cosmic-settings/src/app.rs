@@ -1324,6 +1324,12 @@ impl SettingsApp {
         self.activate_navbar(page);
         self.loaded_pages.insert(page);
 
+        // WMDE: not in `on_enter`, which a search calls for every page it finds.
+        #[cfg(feature = "page-backup")]
+        if self.pages.page_id::<system::backup::Page>() == Some(page) {
+            system::backup::seen();
+        }
+
         let page_task = self
             .pages
             .on_enter(page)

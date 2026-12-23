@@ -18,6 +18,8 @@ use crate::{Dirs, Error, Note, at, rules, snapshots};
 /// Names the snapshot an unfinished import goes back to. It is there only while one runs. Every
 /// failed attempt to go back adds an empty line.
 const MARKER: &str = ".importing";
+/// Holds whether an unfinished import was undone, until the user is told.
+const NEWS: &str = ".recovered";
 const LOCK: &str = ".lock";
 
 /// How many starts try to go back. A failure that lasts would otherwise take away what the user
@@ -96,6 +98,11 @@ pub fn recover(dirs: &Dirs, stack: Version) -> Option<Result<(), Error>> {
         snapshots::prune(dirs, &[&snapshot, &now]);
         Ok(())
     })();
+    // Before the mark goes: with neither of the two nobody would learn of this.
+    let news = snapshots::dir(dirs).join(NEWS);
+    if let Err(why) = fs::write(&news, undone.is_ok().to_string()) {
+        tracing::error!(%why, "only this start tells of the unfinished import");
+    }
     let attempts = text.matches('\n').count() + 1;
     let marked = match &undone {
         // The disk may have room at the next start.
@@ -112,6 +119,31 @@ pub fn recover(dirs: &Dirs, stack: Version) -> Option<Result<(), Error>> {
         tracing::error!(%why, "the mark of an unfinished import stays as it is");
     }
     Some(undone)
+}
+
+/// Whether the last unfinished import was undone, if there was one the user was not told of yet.
+#[must_use]
+pub fn news(dirs: &Dirs) -> Option<bool> {
+    let path = snapshots::dir(dirs).join(NEWS);
+    match fs::read_to_string(&path) {
+        Ok(text) => text.parse().ok(),
+        Err(why) => {
+            if why.kind() != io::ErrorKind::NotFound {
+                tracing::error!(%why, path = %path.display(), "how an import ended is not known");
+            }
+            None
+        }
+    }
+}
+
+/// The user was told of the unfinished import.
+pub fn told(dirs: &Dirs) {
+    let path = snapshots::dir(dirs).join(NEWS);
+    if let Err(why) = fs::remove_file(&path)
+        && why.kind() != io::ErrorKind::NotFound
+    {
+        tracing::error!(%why, path = %path.display(), "the user will be told once more");
+    }
 }
 
 /// One import at a time, over all programs. The lock ends with the file.

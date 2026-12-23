@@ -1004,6 +1004,39 @@ fn an_import_that_was_cut_short_is_undone_at_the_next_start() {
 }
 
 #[test]
+fn what_came_of_a_cut_short_import_is_kept_until_the_user_is_told() {
+    let pc = lived_in("anna");
+    assert_eq!(news(&pc.dirs), None);
+    // Nothing to tell is not an error either.
+    told(&pc.dirs);
+
+    let (snapshot, _) = snapshots::make(&pc.dirs, NOW, Kind::BeforeImport).unwrap();
+    let marker = pc.dirs.data.join("wmde/snapshots/.importing");
+    let mark = |name: &[u8]| fs::write(&marker, name).unwrap();
+
+    mark(b"gone.zip");
+    assert!(recover(&pc.dirs, NOW).unwrap().is_err());
+    assert_eq!(news(&pc.dirs), Some(false));
+
+    // The last word counts, and later starts with nothing to undo do not take it away.
+    mark(snapshot.file_name().unwrap().as_encoded_bytes());
+    recover(&pc.dirs, NOW).unwrap().unwrap();
+    for _ in 0..2 {
+        assert!(recover(&pc.dirs, NOW).is_none());
+        assert_eq!(news(&pc.dirs), Some(true));
+    }
+    // It is not taken for a snapshot.
+    assert!(
+        pc.snapshots()
+            .iter()
+            .all(|snapshot| snapshot.path.extension().unwrap() == "zip")
+    );
+
+    told(&pc.dirs);
+    assert_eq!(news(&pc.dirs), None);
+}
+
+#[test]
 fn going_back_is_tried_again_but_not_forever() {
     let pc = Pc::new("anna");
     pc.set("fun.wmde.Comp/v1/a", "1");

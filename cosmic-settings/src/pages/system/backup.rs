@@ -25,7 +25,8 @@ use crate::pages::time::date::format_moment;
 /// The height a list in a dialog may take before it scrolls.
 const LIST_HEIGHT: f32 = 240.0;
 
-/// Whether an unfinished import was undone when the program started, if there was one.
+/// Whether an unfinished import was undone, at this start or at an earlier one the user was not
+/// told of.
 static RECOVERED: OnceLock<bool> = OnceLock::new();
 
 type Outcome<T> = Result<T, Arc<Error>>;
@@ -84,6 +85,7 @@ enum Dialog {
         title: String,
         body: String,
         details: Vec<String>,
+        failed: bool,
         /// The settings are not what the pages of this program have read.
         replaced: bool,
     },
@@ -186,9 +188,14 @@ impl page::Page<crate::pages::Message> for Page {
                 title,
                 body,
                 details,
+                failed,
                 ..
             } => {
-                let alert = widget::alert(title.as_str(), Message::CloseDialog).body(body.as_str());
+                let mut alert =
+                    widget::alert(title.as_str(), Message::CloseDialog).body(body.as_str());
+                if *failed {
+                    alert = alert.icon(icon::from_name("dialog-error-symbolic").size(64));
+                }
                 if details.is_empty() {
                     alert.into()
                 } else {
@@ -310,6 +317,7 @@ impl Page {
                             title: fl!("settings-backup-applied"),
                             body: fl!("settings-backup-applied", "body"),
                             details,
+                            failed: false,
                             replaced: true,
                         });
                     }
@@ -386,14 +394,20 @@ impl Page {
             title,
             body,
             details,
+            failed: false,
             replaced: false,
         });
     }
 
     fn fail(&mut self, title: String, why: &Error) {
         tracing::error!(%why, "{title}");
-        let (body, details) = reason(why);
-        self.tell(title, body, details);
+        self.dialog = Some(Dialog::Told {
+            title,
+            body: reason(why),
+            details: Vec::new(),
+            failed: true,
+            replaced: false,
+        });
     }
 
     /// Comes back to this page, the only one that shows its dialog.
@@ -408,13 +422,26 @@ pub fn recover() {
     let Some(dirs) = Dirs::current() else {
         return;
     };
-    if let Some(undone) = wmde_settings_backup::recover(&dirs, stack()) {
+    let now = wmde_settings_backup::recover(&dirs, stack()).map(|undone| {
         if let Err(why) = &undone {
             tracing::error!(%why, "failed to undo an unfinished import");
         } else {
             tracing::warn!("an unfinished import was undone");
         }
-        _ = RECOVERED.set(undone.is_ok());
+        undone.is_ok()
+    });
+    if let Some(undone) = now.or_else(|| wmde_settings_backup::news(&dirs)) {
+        _ = RECOVERED.set(undone);
+    }
+}
+
+/// The page is on the screen, and says what [`recover`] did for as long as this program runs. The
+/// next start does not repeat it.
+pub fn seen() {
+    if RECOVERED.get().is_some()
+        && let Some(dirs) = Dirs::current()
+    {
+        wmde_settings_backup::told(&dirs);
     }
 }
 
@@ -483,6 +510,7 @@ async fn ask_where_to_export() -> Option<PathBuf> {
     let today = jiff::ZonedDateTime::now().date();
     let chosen = file_chooser::save::Dialog::new()
         .modal(true)
+        .title(fl!("settings-backup-file", "export-title"))
         .file_name(format!("wmde-settings-{today}.zip"))
         .save_file()
         .await;
@@ -499,6 +527,7 @@ async fn ask_where_to_export() -> Option<PathBuf> {
 async fn ask_what_to_import() -> Option<PathBuf> {
     let chosen = file_chooser::open::Dialog::new()
         .modal(true)
+        .title(fl!("settings-backup-file", "import-title"))
         .filter(FileFilter::new(&fl!("settings-backup-file")).glob("*.zip"))
         .open_file()
         .await;
@@ -532,21 +561,30 @@ fn when(created: &str) -> String {
         .unwrap_or_else(|| shown(created))
 }
 
-/// Why something failed: for the user, and what may help whoever is asked about it.
-fn reason(why: &Error) -> (String, Vec<String>) {
-    let detail = || vec![shown(&why.to_string())];
+/// Why something failed, as far as the user can do something about it. The rest is in the log.
+fn reason(why: &Error) -> String {
+    use std::io::ErrorKind;
+
     match why {
-        Error::Newer(version) => (
-            fl!("settings-backup-error", "newer", version = shown(version)),
-            Vec::new(),
-        ),
-        Error::NotSettings => (fl!("settings-backup-error", "not-settings"), Vec::new()),
-        Error::Damaged(_) => (fl!("settings-backup-error", "damaged"), detail()),
-        Error::TooMuch(_) => (fl!("settings-backup-error", "too-much"), detail()),
-        Error::Busy => (fl!("settings-backup-error", "busy"), Vec::new()),
-        Error::Undone(_) => (fl!("settings-backup-error", "undone"), detail()),
-        Error::NotUndone { .. } => (fl!("settings-backup-error", "not-undone"), detail()),
-        Error::Io(..) | Error::Config(_) => (fl!("settings-backup-error", "system"), detail()),
+        Error::Newer(version) => {
+            fl!("settings-backup-error", "newer", version = shown(version))
+        }
+        Error::NotSettings => fl!("settings-backup-error", "not-settings"),
+        Error::Damaged(_) => fl!("settings-backup-error", "damaged"),
+        Error::TooMuch(_) => fl!("settings-backup-error", "too-much"),
+        Error::Busy => fl!("settings-backup-error", "busy"),
+        Error::Undone(_) => fl!("settings-backup-error", "undone"),
+        Error::NotUndone { .. } => fl!("settings-backup-error", "not-undone"),
+        Error::Io(_, why) => match why.kind() {
+            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => {
+                fl!("settings-backup-error", "no-room")
+            }
+            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => {
+                fl!("settings-backup-error", "no-access")
+            }
+            _ => fl!("settings-backup-error", "system"),
+        },
+        Error::Config(_) => fl!("settings-backup-error", "system"),
     }
 }
 

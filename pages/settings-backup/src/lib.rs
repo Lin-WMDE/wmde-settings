@@ -28,7 +28,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 pub use adapt::Machine;
-pub use apply::{Report, import, recover};
+pub use apply::{Report, import, news, recover, told};
 pub use archive::{Archive, open};
 pub use collect::{Exported, export};
 pub use commands::{Command, Trigger, shown};
