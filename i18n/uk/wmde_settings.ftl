@@ -1545,3 +1545,7 @@ media-key = Медіаклавіша
 ## WMDE: bringing back the removed shortcuts of the system, on the Custom shortcuts page
 
 stock-shortcuts-restore = Дефолт
+
+## WMDE: a key of an action on workspaces, on the pages of shortcuts
+
+shortcut-across-workspaces = Не діє за поточної орієнтації робочих просторів

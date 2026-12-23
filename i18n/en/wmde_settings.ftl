@@ -1703,3 +1703,7 @@ media-key = Media key
 ## WMDE: bringing back the removed shortcuts of the system, on the Custom shortcuts page
 
 stock-shortcuts-restore = Default
+
+## WMDE: a key of an action on workspaces, on the pages of shortcuts
+
+shortcut-across-workspaces = Does nothing with the present workspace orientation

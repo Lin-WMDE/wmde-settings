@@ -901,6 +901,7 @@ mod tests {
     use super::super::common::Model;
     use super::*;
     use cosmic::cosmic_config::ConfigSet;
+    use cosmic_comp_config::workspace::WorkspaceLayout;
 
     fn page() -> Page {
         page_at("wmde-settings-custom-shortcuts-test")
@@ -923,6 +924,7 @@ mod tests {
                 config: cosmic::cosmic_config::Config::with_custom_path("shortcuts", 1, dir)
                     .unwrap(),
                 custom: true,
+                workspace_layout: Default::default(),
                 actions: bindings,
             },
             add_shortcut: AddShortcut::default(),
@@ -1028,6 +1030,29 @@ mod tests {
         let saved = model.shortcuts_system_config();
         let bindings: Vec<_> = saved.shortcuts(&action).map(|b| b.key).collect();
         assert_eq!(bindings, [Some(xkeysym::Keysym::XF86_AudioMicMute)]);
+    }
+
+    #[test]
+    fn a_row_opens_with_the_key_it_shows_first() {
+        let mut model = page_at("wmde-settings-workspace-arrows-test").model;
+        let action = Action::NextWorkspace;
+        let arrows = ["Super+Ctrl+Right", "Super+Ctrl+Down"].map(|key| {
+            let binding = Binding::from_str(key).unwrap();
+            (binding, action.clone())
+        });
+        let shortcuts = Shortcuts(arrows.into_iter().collect());
+        let shortcut = ShortcutModel::new(&shortcuts, &shortcuts, action);
+        let id = model.shortcut_models.insert(shortcut);
+
+        for (layout, key) in [
+            (WorkspaceLayout::Vertical, "Super+Ctrl+Down"),
+            (WorkspaceLayout::Horizontal, "Super+Ctrl+Right"),
+        ] {
+            model.workspace_layout = layout;
+            _ = model.update(ShortcutMessage::ShowShortcut(id, String::new()));
+            let edited = &model.shortcut_models[id].bindings[model.editing.unwrap()];
+            assert_eq!(edited.input, key);
+        }
     }
 
     /// A page with the shortcuts of the system and of the user in its config.

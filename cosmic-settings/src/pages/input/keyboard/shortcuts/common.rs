@@ -9,7 +9,9 @@ use cosmic::iced::platform_specific::shell::wayland::commands::keyboard_shortcut
 use cosmic::iced::{self, Alignment, Length};
 use cosmic::widget::{self, button, icon, list, settings, text};
 use cosmic::{Apply, Element, Task, theme};
+use cosmic_comp_config::workspace::{WorkspaceConfig, WorkspaceLayout};
 use cosmic_config::{ConfigGet, ConfigSet};
+use cosmic_settings_config::shortcuts::action::Direction;
 use cosmic_settings_config::shortcuts::{self, Action, Binding, Shortcuts};
 use cosmic_settings_page as page;
 use slab::Slab;
@@ -109,6 +111,60 @@ impl ShortcutModel {
             bindings,
         }
     }
+
+    /// WMDE: whether the compositor ignores `binding`: the system binds moving between
+    /// workspaces to all four arrows, and the two across `layout` do nothing.
+    fn ignores(&self, binding: &Binding, layout: WorkspaceLayout) -> bool {
+        let along_workspaces = matches!(
+            self.action,
+            Action::NextWorkspace
+                | Action::PreviousWorkspace
+                | Action::MoveToNextWorkspace
+                | Action::MoveToPreviousWorkspace
+                | Action::SendToNextWorkspace
+                | Action::SendToPreviousWorkspace
+        );
+
+        along_workspaces
+            && binding.inferred_direction().is_some_and(|direction| {
+                let layout_of_arrow = match direction {
+                    Direction::Left | Direction::Right => WorkspaceLayout::Horizontal,
+                    Direction::Up | Direction::Down => WorkspaceLayout::Vertical,
+                };
+                layout_of_arrow != layout
+            })
+    }
+
+    /// WMDE: the bindings the row of the action shows: the first three that do something.
+    fn shown(&self, layout: WorkspaceLayout) -> impl Iterator<Item = (usize, &ShortcutBinding)> {
+        self.bindings
+            .iter()
+            .filter(move |(_, shortcut)| {
+                shortcut.binding.is_set() && !self.ignores(&shortcut.binding, layout)
+            })
+            .take(3)
+    }
+
+    /// WMDE: the binding an opened row edits: the first one it shows.
+    fn first_shown(&self, layout: WorkspaceLayout) -> usize {
+        self.shown(layout).next().map_or(0, |(id, _)| id)
+    }
+}
+
+/// WMDE: the orientation of the workspaces, as the compositor reads it.
+pub(super) fn workspace_layout() -> WorkspaceLayout {
+    cosmic_config::Config::new(
+        crate::config::COSMIC_COMP_CONFIG,
+        crate::config::COSMIC_COMP_CONFIG_VERSION,
+    )
+    .and_then(|config| config.get::<WorkspaceConfig>("workspaces"))
+    .unwrap_or_else(|why| {
+        if why.is_err() {
+            tracing::error!(?why, "failed to read config 'workspaces'");
+        }
+        WorkspaceConfig::default()
+    })
+    .workspace_layout
 }
 
 #[must_use]
@@ -123,6 +179,7 @@ pub struct Model {
     pub shortcut_title: String,
     pub config: cosmic_config::Config,
     pub custom: bool,
+    pub workspace_layout: WorkspaceLayout,
     pub actions: fn(&Shortcuts, &Shortcuts) -> Slab<ShortcutModel>,
 }
 
@@ -139,6 +196,7 @@ impl Default for Model {
             shortcut_title: String::new(),
             config: shortcuts::context().unwrap(),
             custom: false,
+            workspace_layout: WorkspaceLayout::default(),
             actions: |_, _| Slab::new(),
         }
     }
@@ -192,6 +250,7 @@ impl Model {
                     self.add_keybindings_button_id.clone(),
                     *id,
                     self.custom,
+                    self.workspace_layout,
                 )
                 .map(apply),
                 crate::pages::Message::CloseContextDrawer,
@@ -260,6 +319,7 @@ impl Model {
         }
         self.shortcut_context = None;
         self.editing = None;
+        self.workspace_layout = workspace_layout();
 
         Task::none()
     }
@@ -526,13 +586,14 @@ impl Model {
                 )];
 
                 if let Some(model) = self.shortcut_models.get_mut(id)
-                    && let Some(shortcut) = model.bindings.get_mut(0)
+                    && let first = model.first_shown(self.workspace_layout)
+                    && let Some(shortcut) = model.bindings.get_mut(first)
                 {
                     // WMDE: not the present key, whose modifiers would be added to the new one.
                     shortcut.pending = Binding::default();
 
                     shortcut.input = shortcut.binding.to_string();
-                    self.editing = Some(0);
+                    self.editing = Some(first);
                     tasks.push(widget::text_input::focus(shortcut.id.clone()));
                     tasks.push(widget::text_input::select_all(shortcut.id.clone()));
                 }
@@ -744,7 +805,7 @@ impl Model {
     pub(super) fn view(&self) -> Element<'_, ShortcutMessage> {
         self.shortcut_models
             .iter()
-            .map(|(id, shortcut)| shortcut_item(self.custom, id, shortcut))
+            .map(|(id, shortcut)| shortcut_item(self.custom, id, shortcut, self.workspace_layout))
             .fold(widget::list_column(), widget::ListColumn::add)
             .into()
     }
@@ -835,6 +896,7 @@ fn context_drawer<'a>(
     add_keybindings_id: widget::Id,
     id: usize,
     show_action: bool,
+    layout: WorkspaceLayout,
 ) -> Element<'a, ShortcutMessage> {
     let cosmic::cosmic_theme::Spacing {
         space_xs, space_l, ..
@@ -892,7 +954,18 @@ fn context_drawer<'a>(
                 children.push(delete_button);
             }
 
-            section.add(settings::item_row(children).align_y(Alignment::Center))
+            let row = settings::item_row(children).align_y(Alignment::Center);
+
+            // WMDE: the row of the action leaves such a key out, so its panel says why.
+            if !editing && model.ignores(&shortcut.binding, layout) {
+                section.add(
+                    widget::column::with_capacity(2)
+                        .push(row)
+                        .push(text::caption(fl!("shortcut-across-workspaces"))),
+                )
+            } else {
+                section.add(row)
+            }
         },
     );
 
@@ -934,12 +1007,10 @@ fn shortcut_item(
     custom: bool,
     id: usize,
     data: &ShortcutModel,
+    layout: WorkspaceLayout,
 ) -> list::ListButton<'_, ShortcutMessage> {
     let bindings = data
-        .bindings
-        .iter()
-        .take(3)
-        .filter(|(_, shortcut)| shortcut.binding.is_set())
+        .shown(layout)
         .map(|(_, shortcut)| text::body(super::keys::label(&shortcut.binding)).into())
         .collect::<Vec<_>>();
 
@@ -981,4 +1052,72 @@ fn shortcut_item(
         .width(Length::Shrink)
         .apply(list::button)
         .on_press(ShortcutMessage::ShowShortcut(id, data.description.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The arrows of `action` in its row, with the shipped keys of the system.
+    fn row(action: Action, layout: WorkspaceLayout) -> Vec<String> {
+        let keys = |modifiers: &str, next: bool| {
+            let keys = if next {
+                ["Right", "Down", "l", "j"]
+            } else {
+                ["Left", "Up", "h", "k"]
+            };
+            keys.map(|key| Binding::from_str(&format!("{modifiers}+{key}")).unwrap())
+        };
+        let shortcuts = Shortcuts(
+            [
+                (Action::NextWorkspace, keys("Super+Ctrl", true)),
+                (Action::PreviousWorkspace, keys("Super+Ctrl", false)),
+                (Action::MoveToNextWorkspace, keys("Super+Ctrl+Shift", true)),
+                (
+                    Action::MoveToPreviousWorkspace,
+                    keys("Super+Ctrl+Shift", false),
+                ),
+                (Action::NextWindow, keys("Super+Alt", true)),
+            ]
+            .into_iter()
+            .flat_map(|(action, keys)| keys.map(|key| (key, action.clone())))
+            .collect(),
+        );
+
+        ShortcutModel::new(&shortcuts, &shortcuts, action)
+            .shown(layout)
+            .map(|(_, shortcut)| shortcut.binding.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_row_shows_the_arrows_along_the_workspaces() {
+        for (layout, next, previous) in [
+            (WorkspaceLayout::Vertical, ["Down", "j"], ["Up", "k"]),
+            (WorkspaceLayout::Horizontal, ["Right", "l"], ["Left", "h"]),
+        ] {
+            for (action, modifiers, keys) in [
+                (Action::NextWorkspace, "Super+Ctrl", next),
+                (Action::PreviousWorkspace, "Super+Ctrl", previous),
+                (Action::MoveToNextWorkspace, "Super+Ctrl+Shift", next),
+                (
+                    Action::MoveToPreviousWorkspace,
+                    "Super+Ctrl+Shift",
+                    previous,
+                ),
+            ] {
+                assert_eq!(
+                    row(action, layout),
+                    keys.map(|key| format!("{modifiers}+{key}"))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn arrows_of_other_actions_are_all_shown() {
+        for layout in [WorkspaceLayout::Vertical, WorkspaceLayout::Horizontal] {
+            assert_eq!(row(Action::NextWindow, layout).len(), 3);
+        }
+    }
 }

@@ -324,6 +324,7 @@ impl Page {
 
         self.search.input = input;
         self.search_model.shortcut_models = self.search.shortcut_models();
+        self.search_model.workspace_layout = common::workspace_layout();
     }
 }
 
