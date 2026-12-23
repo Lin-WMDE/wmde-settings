@@ -182,6 +182,7 @@ impl page::Page<crate::pages::Message> for Page {
 
     fn on_leave(&mut self) -> Task<crate::pages::Message> {
         self.clear();
+        catalog::forget_names();
         Task::none()
     }
 
@@ -256,7 +257,7 @@ impl Page {
         self.clear();
 
         if let Some(context) = self.shortcuts_context.as_ref() {
-            let mut defaults = context.get::<Shortcuts>("defaults").unwrap_or_default();
+            let defaults = context.get::<Shortcuts>("defaults").unwrap_or_default();
             let custom = context.get::<Shortcuts>("custom").unwrap_or_default();
 
             for (custom_binding, custom_action) in &custom.0 {
@@ -305,8 +306,7 @@ impl Page {
             }
 
             self.search.defaults = defaults.clone();
-            defaults.0.extend(custom.0);
-            self.search.shortcuts = defaults;
+            self.search.shortcuts = common::merged(defaults, custom);
         }
     }
 
@@ -376,8 +376,8 @@ impl Search {
             let id = self.actions.insert(action.clone());
             self.localized.insert(id, localized);
         }
-        for (binding, action) in custom_actions {
-            let localized = localize_custom_action(&action, &binding);
+        for (_, action) in custom_actions {
+            let localized = action_name(&action, &self.shortcuts);
             let id = self.actions.insert(action.clone());
             self.localized.insert(id, localized);
         }
@@ -427,6 +427,8 @@ impl Search {
             .iter()
             .filter(|(id, action)| {
                 self.localized[*id].to_lowercase().contains(&input)
+                    // WMDE: the list shows a command by its name, but it can be known as well.
+                    || matches!(action, Action::Spawn(command) if command.to_lowercase().contains(&input))
                     || shortcut_search_actions.contains(action)
             })
             .fold(
@@ -822,10 +824,17 @@ fn localize_action(action: &Action) -> String {
     }
 }
 
-fn localize_custom_action(action: &Action, binding: &Binding) -> String {
-    if let Some(description) = &binding.description {
-        description.to_string()
-    } else {
-        localize_action(action)
+/// WMDE: what an action is called, the same in every list and question. A shortcut that runs a
+/// command goes by the name the user has given it, then by the one of the command.
+fn action_name(action: &Action, shortcuts: &Shortcuts) -> String {
+    if let Action::Spawn(command) = action
+        && let Some(name) = shortcuts
+            .shortcuts(action)
+            .find_map(|binding| binding.description.clone())
+            .or_else(|| catalog::name(command))
+    {
+        return name;
     }
+
+    localize_action(action)
 }

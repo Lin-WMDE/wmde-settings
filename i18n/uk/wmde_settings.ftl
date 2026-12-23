@@ -1554,3 +1554,10 @@ stock-shortcuts-taken =
 ## WMDE: a key of an action on workspaces, on the pages of shortcuts
 
 shortcut-across-workspaces = Не діє за поточної орієнтації робочих просторів
+
+## WMDE: names of the commands no application declares, on the Custom shortcuts page
+
+screenshot-command = Знімок екрана
+    .window = Знімок активного вікна
+    .full = Знімок усіх екранів
+    .screen = Знімок активного екрана

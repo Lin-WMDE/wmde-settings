@@ -14,6 +14,14 @@
 
 use cosmic::desktop::fde::IconSource;
 use cosmic::desktop::load_applications;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+thread_local! {
+    /// The names of installed applications and of their actions by command, once a list needs
+    /// one. A thread of its own in every test.
+    static NAMES: RefCell<Option<HashMap<String, String>>> = const { RefCell::new(None) };
+}
 
 /// One line of the picker: a thing a key combination can be bound to.
 #[derive(Clone, Debug)]
@@ -100,6 +108,56 @@ pub fn load(locales: &[String]) -> Vec<Entry> {
     });
 
     entries
+}
+
+/// What a command is called: as in the picker, or by a string of ours where no application
+/// declares it. Only for showing, a shortcut keeps the command.
+///
+/// Reads the disk once, until [`forget_names`].
+#[must_use]
+pub fn name(command: &str) -> Option<String> {
+    let declared = NAMES.with_borrow_mut(|names| {
+        names
+            .get_or_insert_with(|| {
+                let languages = cosmic::desktop::fde::get_languages_from_env();
+                by_command(load(&languages))
+            })
+            .get(command)
+            .cloned()
+    });
+
+    declared.or_else(|| {
+        Some(match command {
+            "wmde-screenshot window" => fl!("screenshot-command", "window"),
+            "wmde-screenshot full" => fl!("screenshot-command", "full"),
+            "wmde-screenshot screen" => fl!("screenshot-command", "screen"),
+            _ => return None,
+        })
+    })
+}
+
+/// Lets [`name`] see what has been installed since.
+pub fn forget_names() {
+    NAMES.set(None);
+}
+
+/// The first of the entries with the same command gives it the name.
+fn by_command(entries: Vec<Entry>) -> HashMap<String, String> {
+    let mut names = HashMap::with_capacity(entries.len());
+    for entry in entries {
+        names.entry(entry.command).or_insert(entry.name);
+    }
+    names
+}
+
+/// Names for a test instead of those on the disk.
+#[cfg(test)]
+pub fn set_names(names: &[(&str, &str)]) {
+    let names = names.iter().map(|(command, name)| {
+        let (command, name) = (*command, *name);
+        (command.to_owned(), name.to_owned())
+    });
+    NAMES.set(Some(names.collect()));
 }
 
 /// The command of an application or of its action. `Terminal` is a key of the whole entry, so
@@ -200,6 +258,30 @@ mod tests {
             Some("htop --tree")
         );
         assert_eq!(command(Some("%U"), true, "xdg-terminal-exec"), None);
+    }
+
+    #[test]
+    fn a_command_is_called_as_its_first_entry() {
+        let entry = |name: &str, command: &str| {
+            Entry::new(name.into(), None, IconSource::default(), command.into())
+        };
+        let names = by_command(vec![
+            entry("Calculator", "calc"),
+            entry("Another", "calc"),
+            entry("Files", "files"),
+        ]);
+        assert_eq!(names["calc"], "Calculator");
+        assert_eq!(names["files"], "Files");
+    }
+
+    #[test]
+    fn a_command_nothing_declares_has_a_name_of_ours_or_none() {
+        set_names(&[("wmde-screenshot gui", "Screenshot")]);
+        assert_eq!(name("wmde-screenshot gui").unwrap(), "Screenshot");
+        let ours = ["window", "full", "screen"]
+            .map(|what| name(&format!("wmde-screenshot {what}")).unwrap());
+        assert!(ours.iter().all(|name| !name.starts_with("wmde-")));
+        assert_eq!(name("something"), None);
     }
 
     #[test]

@@ -86,17 +86,8 @@ impl ShortcutModel {
                     (slab, if is_default { modified } else { modified + 1 })
                 });
 
-        let mut localized_description = super::localize_action(&action);
-        if let Action::Spawn(_) = &action {
-            localized_description = bindings
-                .iter()
-                .map(|(_, shortcut)| super::localize_custom_action(&action, &shortcut.binding))
-                .take(1)
-                .collect();
-        }
-
         Self {
-            description: localized_description,
+            description: super::action_name(&action, shortcuts),
             modified: defaults.0.iter().filter(|(_, a)| **a == action).fold(
                 modified,
                 |modified, (binding, _)| {
@@ -110,6 +101,14 @@ impl ShortcutModel {
             action,
             bindings,
         }
+    }
+
+    /// WMDE: the name the user has given to the shortcut. Every key of it is saved with the
+    /// name, or it would go with the key that has it.
+    fn own_name(&self) -> Option<String> {
+        self.bindings
+            .iter()
+            .find_map(|(_, shortcut)| shortcut.binding.description.clone())
     }
 
     /// WMDE: whether the compositor ignores `binding`: the system binds moving between
@@ -149,6 +148,16 @@ impl ShortcutModel {
     fn first_shown(&self, layout: WorkspaceLayout) -> usize {
         self.shown(layout).next().map_or(0, |(id, _)| id)
     }
+}
+
+/// WMDE: the shortcuts of the system under those of the user. A map keeps the key it already
+/// has, and the name of a shortcut is in its key.
+pub(super) fn merged(mut defaults: Shortcuts, custom: Shortcuts) -> Shortcuts {
+    for (binding, action) in custom.0 {
+        defaults.0.remove(&binding);
+        defaults.0.insert(binding, action);
+    }
+    defaults
 }
 
 /// WMDE: the orientation of the workspaces, as the compositor reads it.
@@ -216,6 +225,8 @@ impl Model {
     /// Adds a new binding to the shortcuts config
     pub(super) fn config_add(&self, action: Action, binding: Binding) {
         let mut shortcuts = self.shortcuts_config();
+        // WMDE: the map would keep the key without the name that comes with the new one.
+        shortcuts.0.remove(&binding);
         shortcuts.0.insert(binding, action);
 
         self.shortcuts_config_set(shortcuts);
@@ -266,7 +277,7 @@ impl Model {
     }
 
     pub(super) fn dialog(&self) -> Option<Element<'_, ShortcutMessage>> {
-        if let Some(&(id, _, _, ref action)) = self.replace_dialog.as_ref()
+        if let Some(&(id, _, _, ref name)) = self.replace_dialog.as_ref()
             && let Some(short_id) = self.shortcut_context
             && let Some(model) = self.shortcut_models.get(short_id)
             && let Some(shortcut) = model.bindings.get(id)
@@ -284,12 +295,8 @@ impl Model {
                     "replace-shortcut-dialog",
                     "desc",
                     shortcut = super::keys::label_of_input(&shortcut.input),
-                    name = shortcut
-                        .binding
-                        .description
-                        .as_ref()
-                        .unwrap_or(action)
-                        .to_owned()
+                    // WMDE: of the shortcut that has the key, not of the one being edited.
+                    name = name.clone()
                 ))
                 .primary_action(primary_action)
                 .secondary_action(secondary_action);
@@ -301,15 +308,8 @@ impl Model {
     }
 
     pub(super) fn on_enter(&mut self) -> cosmic::Task<ShortcutMessage> {
-        let mut shortcuts = self.config.get::<Shortcuts>("defaults").unwrap_or_default();
-        self.defaults = shortcuts.clone();
-
-        if let Ok(custom) = self.config.get::<Shortcuts>("custom") {
-            for (binding, action) in custom.0 {
-                shortcuts.0.remove(&binding);
-                shortcuts.0.insert(binding, action);
-            }
-        }
+        self.defaults = self.config.get::<Shortcuts>("defaults").unwrap_or_default();
+        let shortcuts = self.shortcuts_system_config();
 
         self.shortcut_models = (self.actions)(&self.defaults, &shortcuts);
         for (_, model) in &mut self.shortcut_models {
@@ -367,13 +367,10 @@ impl Model {
 
     /// Gets the system configuration for keyboard shortcuts.
     pub(super) fn shortcuts_system_config(&self) -> Shortcuts {
-        let mut shortcuts = self.config.get::<Shortcuts>("defaults").unwrap_or_default();
-
-        if let Ok(custom) = self.config.get::<Shortcuts>("custom") {
-            shortcuts.0.extend(custom.0);
-        }
-
-        shortcuts
+        merged(
+            self.config.get::<Shortcuts>("defaults").unwrap_or_default(),
+            self.config.get::<Shortcuts>("custom").unwrap_or_default(),
+        )
     }
 
     /// Writes a new configuration to the keyboard shortcuts config file.
@@ -425,7 +422,7 @@ impl Model {
                 }
             }
             ShortcutMessage::ApplyReplace => {
-                if let Some((id, new_binding, ..)) = self.replace_dialog.take()
+                if let Some((id, mut new_binding, ..)) = self.replace_dialog.take()
                     && let Some(short_id) = self.shortcut_context
                 {
                     // Remove conflicting bindings that are saved on disk.
@@ -446,8 +443,10 @@ impl Model {
 
                     // Update the current model and save the binding to disk.
                     if let Some(model) = self.shortcut_models.get_mut(short_id)
+                        && let name = model.own_name()
                         && let Some(shortcut) = model.bindings.get_mut(id)
                     {
+                        new_binding.description = name;
                         let prev_binding = shortcut.binding.clone();
 
                         shortcut.binding = new_binding.clone();
@@ -837,12 +836,8 @@ impl Model {
                         }
 
                         if let Some(action) = self.config_contains(&new_binding) {
-                            let action_str = if let Action::Spawn(_) = &action {
-                                super::localize_custom_action(&action, &new_binding)
-                            } else {
-                                super::localize_action(&action)
-                            };
-                            self.replace_dialog = Some((id, new_binding, action, action_str));
+                            let name = super::action_name(&action, &self.shortcuts_system_config());
+                            self.replace_dialog = Some((id, new_binding, action, name));
                             return Task::none();
                         }
 
@@ -857,10 +852,12 @@ impl Model {
             }
 
             // Apply if no conflict was found.
-            if let Some(new_binding) = apply_binding
+            if let Some(mut new_binding) = apply_binding
                 && let Some(model) = self.shortcut_models.get_mut(short_id)
+                && let name = model.own_name()
                 && let Some(shortcut) = model.bindings.get_mut(id)
             {
+                new_binding.description = name;
                 let prev_binding = mem::replace(&mut shortcut.binding, new_binding.clone());
                 shortcut.is_saved = true;
                 shortcut.reset();

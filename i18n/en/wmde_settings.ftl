@@ -1712,3 +1712,10 @@ stock-shortcuts-taken =
 ## WMDE: a key of an action on workspaces, on the pages of shortcuts
 
 shortcut-across-workspaces = Does nothing with the present workspace orientation
+
+## WMDE: names of the commands no application declares, on the Custom shortcuts page
+
+screenshot-command = Screenshot
+    .window = Screenshot of the active window
+    .full = Screenshot of all screens
+    .screen = Screenshot of the active screen

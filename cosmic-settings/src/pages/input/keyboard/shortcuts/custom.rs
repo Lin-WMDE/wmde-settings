@@ -1,7 +1,7 @@
 // Copyright 2024 System76 <info@system76.com>
 // SPDX-License-Identifier: GPL-3.0-only
 //
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -31,8 +31,6 @@ pub struct Page {
     /// WMDE: the keys of the system's own custom shortcuts that other actions have, with the
     /// names of those shortcuts.
     stock_taken: Vec<(Binding, String)>,
-    /// WMDE: the names of applications and of their actions by command, once there is a need.
-    names: Option<HashMap<String, String>>,
     task_id: widget::Id,
     name_id: widget::Id,
 }
@@ -46,7 +44,6 @@ impl Default for Page {
             replace_dialog: Vec::new(),
             stock_disabled: false,
             stock_taken: Vec::new(),
-            names: None,
             task_id: widget::Id::unique(),
             name_id: widget::Id::unique(),
         }
@@ -641,7 +638,8 @@ impl Page {
         if replace {
             self.model.config_remove(&binding);
         } else if let Some(action) = self.model.config_contains(&binding) {
-            let action_str = super::localize_action(&action);
+            let shortcuts = self.model.shortcuts_system_config();
+            let action_str = super::action_name(&action, &shortcuts);
             self.replace_dialog.push((binding, action, action_str));
             return;
         }
@@ -681,33 +679,19 @@ impl Page {
 
     /// WMDE: the keys of the system's own custom shortcuts that another action has, and what
     /// those shortcuts are called.
-    fn taken_stock(&mut self) -> Vec<(Binding, String)> {
-        let custom = self.model.shortcuts_config();
+    fn taken_stock(&self) -> Vec<(Binding, String)> {
+        let shortcuts = self.model.shortcuts_system_config();
         let defaults = self.model.defaults.0.iter();
         let mut taken: Vec<_> = defaults
-            .filter_map(|(binding, action)| match (action, custom.0.get(binding)) {
-                (Action::Spawn(command), Some(now)) if now != action && *now != Action::Disable => {
-                    Some((binding.clone(), command.clone()))
-                }
-                _ => None,
+            .filter(|(binding, action)| {
+                matches!(action, Action::Spawn(_))
+                    && shortcuts
+                        .0
+                        .get(binding)
+                        .is_some_and(|now| now != *action && *now != Action::Disable)
             })
+            .map(|(binding, action)| (binding.clone(), super::action_name(action, &shortcuts)))
             .collect();
-        if taken.is_empty() {
-            return taken;
-        }
-
-        let names = self.names.get_or_insert_with(|| {
-            let mut names = HashMap::new();
-            for entry in catalog::load(&cosmic::desktop::fde::get_languages_from_env()) {
-                names.entry(entry.command).or_insert(entry.name);
-            }
-            names
-        });
-        for (_, name) in &mut taken {
-            if let Some(known) = names.get(name) {
-                name.clone_from(known);
-            }
-        }
         taken.sort_by_cached_key(|(binding, name)| (name.to_lowercase(), binding.to_string()));
         taken
     }
@@ -817,7 +801,7 @@ impl page::Page<crate::pages::Message> for Page {
 
     fn on_leave(&mut self) -> Task<crate::pages::Message> {
         self.model.on_clear();
-        self.names = None;
+        catalog::forget_names();
         keyboard_shortcuts_inhibit::inhibit_shortcuts(false).discard()
     }
 
@@ -909,14 +893,6 @@ fn bindings(defaults: &Shortcuts, keybindings: &Shortcuts) -> Slab<ShortcutModel
         .into_iter()
         .map(|action| {
             let mut model = ShortcutModel::new(defaults, keybindings, action.clone());
-            // Only the binding that came with the name keeps it.
-            if let Some(name) = model
-                .bindings
-                .iter()
-                .find_map(|(_, shortcut)| shortcut.binding.description.clone())
-            {
-                model.description = name;
-            }
             model.modified = 0;
             model
         })
@@ -1003,6 +979,7 @@ mod tests {
 
     /// A page whose config is not the user's.
     fn page_at(dir: &str) -> Page {
+        catalog::set_names(&[]);
         let dir = std::env::temp_dir().join(format!("{dir}-{}", std::process::id()));
         Page {
             entity: page::Entity::null(),
@@ -1025,7 +1002,6 @@ mod tests {
             replace_dialog: Vec::new(),
             stock_disabled: false,
             stock_taken: Vec::new(),
-            names: Some(HashMap::new()),
             task_id: widget::Id::unique(),
             name_id: widget::Id::unique(),
         }
@@ -1346,10 +1322,7 @@ mod tests {
             ],
             &[("Print", "own"), ("Shift+Print", "other")],
         );
-        page.names = Some(HashMap::from([(
-            "screenshot".to_owned(),
-            "Take a picture".to_owned(),
-        )]));
+        catalog::set_names(&[("screenshot", "Take a picture")]);
         _ = page::Page::on_enter(&mut page);
         page
     }
@@ -1383,7 +1356,7 @@ mod tests {
         assert_eq!(taken(&page), ["screenshot window (Shift+Print)"]);
         assert_eq!(
             rows(&page),
-            ["calculator", "other", "screenshot", "screenshot full"]
+            ["calculator", "other", "screenshot full", "Take a picture"]
         );
     }
 
@@ -1392,7 +1365,7 @@ mod tests {
         let mut page = page_with_taken_keys("wmde-settings-custom-shortcuts-free-test");
         change(&mut page, "own", F9);
         assert_eq!(taken(&page), ["screenshot window (Shift+Print)"]);
-        assert!(rows(&page).contains(&"screenshot"));
+        assert!(rows(&page).contains(&"Take a picture"));
         let open = page.model.shortcut_context.unwrap();
         let own = Action::Spawn("own".into());
         assert_eq!(page.model.shortcut_models[open].action, own);
@@ -1402,7 +1375,93 @@ mod tests {
         change(&mut page, "own", PRINT);
         _ = page.update(Message::Shortcut(ShortcutMessage::ApplyReplace));
         assert_eq!(taken(&page).len(), 2);
-        assert!(!rows(&page).contains(&"screenshot"));
+        assert!(!rows(&page).contains(&"Take a picture"));
+    }
+
+    /// A page with a shortcut the user has called `Mine`, on F9.
+    fn page_with_a_named_one(dir: &str) -> Page {
+        let mut page = page_with(dir, &[("Print", "screenshot"), ("F8", "calculator")], &[]);
+        catalog::set_names(&[("screenshot", "Screenshot"), ("own", "Application")]);
+        page.add_shortcut.name = "Mine".into();
+        page.add_shortcut.task = "own".into();
+        page.add_shortcut(Binding::from_str("F9").unwrap(), false);
+        _ = page::Page::on_enter(&mut page);
+        assert_eq!(rows(&page), ["calculator", "Mine", "Screenshot"]);
+        page
+    }
+
+    fn asked_about(page: &Page) -> &str {
+        let (.., name) = page.model.replace_dialog.as_ref().unwrap();
+        name
+    }
+
+    #[test]
+    fn a_name_of_a_command_is_only_shown() {
+        let mut page = page_with_a_named_one("wmde-settings-custom-shortcuts-names-test");
+        change(&mut page, "Screenshot", F7);
+        let screenshot = Action::Spawn("screenshot".into());
+        assert_eq!(custom(&page, "F7"), Some(screenshot.clone()));
+        let saved = page.model.shortcuts_config();
+        assert!(
+            saved
+                .shortcuts(&screenshot)
+                .all(|b| b.description.is_none())
+        );
+    }
+
+    #[test]
+    fn the_question_names_the_shortcut_that_has_the_key() {
+        let mut page = page_with_a_named_one("wmde-settings-custom-shortcuts-question-test");
+        change(&mut page, "Mine", PRINT);
+        assert_eq!(asked_about(&page), "Screenshot");
+        _ = page.update(Message::Shortcut(ShortcutMessage::CancelReplace));
+        change(&mut page, "Screenshot", F9);
+        assert_eq!(asked_about(&page), "Mine");
+        _ = page.update(Message::Shortcut(ShortcutMessage::CancelReplace));
+
+        page.add_shortcut(Binding::from_str("F9").unwrap(), false);
+        page.add_shortcut(Binding::from_str("Print").unwrap(), false);
+        let asked = page.replace_dialog.iter().map(|(.., name)| &**name);
+        assert_eq!(asked.collect::<Vec<_>>(), ["Mine", "Screenshot"]);
+    }
+
+    #[test]
+    fn a_shortcut_keeps_the_name_the_user_has_given_it() {
+        let mut page = page_with_a_named_one("wmde-settings-custom-shortcuts-own-name-test");
+        // On a free key, on a taken one, and on a disabled one of the system.
+        change(&mut page, "Mine", F7);
+        _ = page::Page::on_enter(&mut page);
+        assert_eq!(rows(&page), ["calculator", "Mine", "Screenshot"]);
+
+        change(&mut page, "Mine", PRINT);
+        _ = page.update(Message::Shortcut(ShortcutMessage::ApplyReplace));
+        _ = page::Page::on_enter(&mut page);
+        assert_eq!(rows(&page), ["calculator", "Mine"]);
+        assert_eq!(taken(&page), ["Screenshot (Print)"]);
+
+        delete(&mut page, "calculator");
+        change(&mut page, "Mine", F8);
+        _ = page::Page::on_enter(&mut page);
+        assert_eq!(rows(&page), ["Mine", "Screenshot"]);
+    }
+
+    #[test]
+    fn a_second_key_has_the_name_too() {
+        let mut page = page_with_a_named_one("wmde-settings-custom-shortcuts-second-key-test");
+        let mut models = page.model.shortcut_models.iter();
+        let (id, _) = models.find(|(_, m)| m.description == "Mine").unwrap();
+        let (key, location) = (Key::Named(F7.1), Location::Standard);
+        for message in [
+            ShortcutMessage::ShowShortcut(id, "Mine".to_owned()),
+            ShortcutMessage::AddAnotherKeybinding,
+            ShortcutMessage::KeyPressed(F7.0, key.clone(), location, Modifiers::empty()),
+            ShortcutMessage::KeyReleased(F7.0, key, location),
+        ] {
+            _ = page.update(Message::Shortcut(message));
+        }
+        page.model.config_remove(&Binding::from_str("F9").unwrap());
+        _ = page::Page::on_enter(&mut page);
+        assert_eq!(rows(&page), ["calculator", "Mine", "Screenshot"]);
     }
 
     #[test]
