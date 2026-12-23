@@ -377,9 +377,13 @@ impl Search {
             self.localized.insert(id, localized);
         }
         for (_, action) in custom_actions {
-            let localized = action_name(&action, &self.shortcuts);
+            let localized = localize_action(&action);
             let id = self.actions.insert(action.clone());
             self.localized.insert(id, localized);
+        }
+        for (name, action) in commands(&self.shortcuts) {
+            let id = self.actions.insert(action);
+            self.localized.insert(id, name);
         }
         // Remove unicode isolation characters to fix searching localized text that has them.
         for (_, localized) in self.localized.iter_mut() {
@@ -387,6 +391,8 @@ impl Search {
         }
     }
 
+    /// WMDE: without the commands, which are not all in there, and without the keys the user has
+    /// disabled: those are no action.
     fn retrieve_custom_actions(&self) -> Vec<(Binding, Action)> {
         let custom_shortcusts = match self.config.get::<Shortcuts>("custom") {
             Ok(shortcuts) => shortcuts,
@@ -401,6 +407,7 @@ impl Search {
         custom_shortcusts
             .0
             .into_iter()
+            .filter(|(_, action)| !matches!(action, Action::Disable | Action::Spawn(_)))
             .unique_by(|(_, action)| localize_action(action))
             .collect::<Vec<(Binding, Action)>>()
     }
@@ -824,6 +831,22 @@ fn localize_action(action: &Action) -> String {
     }
 }
 
+/// WMDE: the commands that have a key, by name: the rows of the Custom shortcuts page, and what
+/// the search finds of them. `shortcuts` are those of the system under those of the user.
+fn commands(shortcuts: &Shortcuts) -> Vec<(String, Action)> {
+    let actions: BTreeSet<&Action> = shortcuts
+        .0
+        .values()
+        .filter(|action| matches!(action, Action::Spawn(_)))
+        .collect();
+    let mut commands: Vec<_> = actions
+        .into_iter()
+        .map(|action| (action_name(action, shortcuts), action.clone()))
+        .collect();
+    commands.sort_by_cached_key(|(name, _)| name.to_lowercase());
+    commands
+}
+
 /// WMDE: what an action is called, the same in every list and question. A shortcut that runs a
 /// command goes by the name the user has given it, then by the one of the command.
 fn action_name(action: &Action, shortcuts: &Shortcuts) -> String {
@@ -837,4 +860,113 @@ fn action_name(action: &Action, shortcuts: &Shortcuts) -> String {
     }
 
     localize_action(action)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cosmic_config::ConfigSet;
+    use std::str::FromStr;
+
+    fn command(command: &str) -> Action {
+        Action::Spawn(command.to_owned())
+    }
+
+    fn shortcuts(list: &[(&str, Action)]) -> Shortcuts {
+        let list = list.iter();
+        Shortcuts(
+            list.map(|(keys, action)| (Binding::from_str(keys).unwrap(), action.clone()))
+                .collect(),
+        )
+    }
+
+    /// The search over the shortcuts of the system and of the user, not over the real ones.
+    fn search(dir: &str, custom: &[(&str, Action)]) -> Search {
+        catalog::set_names(&[("calc", "Calculator"), ("grab", "Picture")]);
+        let defaults = shortcuts(&[
+            ("XF86Calculator", command("calc")),
+            ("Print", command("grab")),
+            ("Super+q", Action::Close),
+            ("Alt+F4", Action::Close),
+        ]);
+        let custom = shortcuts(custom);
+
+        let dir = std::env::temp_dir().join(format!("{dir}-{}", std::process::id()));
+        let config = cosmic_config::Config::with_custom_path("shortcuts", 1, dir).unwrap();
+        config.set("custom", custom.clone()).unwrap();
+        let mut search = Search {
+            input: String::new(),
+            actions: SlotMap::new(),
+            localized: SecondaryMap::new(),
+            config,
+            shortcuts: common::merged(defaults.clone(), custom),
+            defaults,
+        };
+        search.cache_localized_actions();
+        search
+    }
+
+    fn found(search: &mut Search, input: &str) -> Vec<Action> {
+        search.input = input.to_owned();
+        let models = search.shortcut_models();
+        models.into_iter().map(|(_, model)| model.action).collect()
+    }
+
+    #[test]
+    fn a_stock_command_is_found_by_its_name_command_and_key() {
+        let mut search = search("wmde-settings-search-stock-test", &[]);
+        for input in ["calculator", "calc", "XF86Calculator"] {
+            assert_eq!(found(&mut search, input), [command("calc")], "{input}");
+        }
+        for input in ["pict", "grab", "Print"] {
+            assert_eq!(found(&mut search, input), [command("grab")], "{input}");
+        }
+    }
+
+    #[test]
+    fn a_disabled_key_is_not_found() {
+        let mut search = search(
+            "wmde-settings-search-disabled-test",
+            &[("Alt+F4", Action::Disable), ("Print", Action::Disable)],
+        );
+        assert!(!found(&mut search, "").contains(&Action::Disable));
+        assert!(!found(&mut search, &fl!("disabled")).contains(&Action::Disable));
+        assert_eq!(found(&mut search, "Alt+F4"), []);
+        assert_eq!(found(&mut search, "Print"), []);
+        assert_eq!(found(&mut search, "grab"), []);
+
+        // The action still has its other key.
+        assert_eq!(found(&mut search, "Super+q"), [Action::Close]);
+        search.input = localize_action(&Action::Close);
+        let models = search.shortcut_models();
+        let (_, close) = models
+            .iter()
+            .find(|(_, model)| model.action == Action::Close)
+            .unwrap();
+        let keys = close.bindings.iter().map(|(_, b)| b.binding.to_string());
+        assert_eq!(keys.collect::<Vec<_>>(), ["Super+q"]);
+    }
+
+    #[test]
+    fn the_search_has_the_commands_of_the_page() {
+        let own = command("own");
+        for (dir, custom, expected) in [
+            ("free", vec![], vec!["calc", "grab"]),
+            ("taken", vec![("Print", own.clone())], vec!["calc", "own"]),
+            ("moved", vec![("F9", own)], vec!["calc", "own", "grab"]),
+        ] {
+            let dir = format!("wmde-settings-search-{dir}-test");
+            let mut search = search(&dir, &custom);
+            let mut actions = found(&mut search, "");
+            actions.retain(|action| matches!(action, Action::Spawn(_)));
+            assert_eq!(
+                actions,
+                expected.into_iter().map(command).collect::<Vec<_>>()
+            );
+
+            let rows = custom::bindings(&search.defaults, &search.shortcuts);
+            let rows = rows.into_iter().map(|(_, model)| model.action);
+            assert_eq!(rows.collect::<Vec<_>>(), actions);
+        }
+    }
 }

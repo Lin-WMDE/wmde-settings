@@ -1,7 +1,6 @@
 // Copyright 2024 System76 <info@system76.com>
 // SPDX-License-Identifier: GPL-3.0-only
 //
-use std::collections::BTreeSet;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -882,24 +881,16 @@ impl page::AutoBind<crate::pages::Message> for Page {}
 
 // WMDE: a stock shortcut is marked as one, so that removing it writes `Disable`: without an entry
 // of its own the stock one would be back. The rows go by name, as the order of a map is random.
-fn bindings(defaults: &Shortcuts, keybindings: &Shortcuts) -> Slab<ShortcutModel> {
-    let actions: BTreeSet<&Action> = keybindings
-        .0
-        .values()
-        .filter(|action| matches!(action, Action::Spawn(_)))
-        .collect();
-
-    let mut models: Vec<_> = actions
+pub(super) fn bindings(defaults: &Shortcuts, keybindings: &Shortcuts) -> Slab<ShortcutModel> {
+    super::commands(keybindings)
         .into_iter()
-        .map(|action| {
-            let mut model = ShortcutModel::new(defaults, keybindings, action.clone());
+        .map(|(_, action)| {
+            let mut model = ShortcutModel::new(defaults, keybindings, action);
             model.modified = 0;
             model
         })
-        .collect();
-    models.sort_by_cached_key(|model| model.description.to_lowercase());
-
-    models.into_iter().enumerate().collect()
+        .enumerate()
+        .collect()
 }
 
 fn shortcuts() -> Section<crate::pages::Message> {
