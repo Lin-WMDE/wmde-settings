@@ -329,6 +329,7 @@ add-network = Rnu aẓeṭṭa
 app = Iɣewwaṛen
 number = { $number }
 unknown = Arussin
+ok = IH
 dbus-connection-error = Ur izmir ara ad yeqqen ɣer DBus
 zoom-out = Simẓi
 zoom-in = Semɣeṛ

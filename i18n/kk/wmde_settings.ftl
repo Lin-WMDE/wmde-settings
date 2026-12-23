@@ -1,5 +1,6 @@
 app = Баптаулар
 dbus-connection-error = DBus-қа қосылу сәтсіз аяқталды
+ok = ОК
 unknown = Белгісіз
 number = { $number }
 add-network = Желіні қосу

@@ -618,6 +618,7 @@ connect = Ligar
 password = Palavra-passe
 username = Nome de utilizador
 dbus-connection-error = Falha de ligação no DBus
+ok = OK
 add-network = Adicionar rede
     .profile = Adicionar perfil
 add-vpn = Adicionar VPN

@@ -1,5 +1,6 @@
 app = Налады
 dbus-connection-error = Не ўдалося падключыцца да DBus
+ok = OK
 unknown = Невядома
 number = { $number }
 

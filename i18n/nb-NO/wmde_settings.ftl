@@ -3,6 +3,7 @@ dark = Mørk
 light = Lys
 app = Innstillinger
 dbus-connection-error = Klarte ikke å koble til DBus
+ok = OK
 cancel = Avbryt
 unknown = Ukjent
 number = { $number }

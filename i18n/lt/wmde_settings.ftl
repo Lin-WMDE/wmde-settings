@@ -320,6 +320,7 @@ desktop = Darbalaukis
 identity = Tapatybė
 reset-to-default = Atstatyti į numatytas reikšmes
 disconnect = Atjungti
+ok = Gerai
 app = Nuostatos
 debug = Derinti
 sound = Garsas

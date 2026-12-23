@@ -829,6 +829,7 @@ dbus-connection-error = Girêdana bi DBus re têk çû
 known-networks = Torên naskirî
 connecting = Tê girêdan…
 disconnect = Qut bike
+ok = Baş e
 number = { $number }
 add-vpn = VPNê tevlî bike
 airplane-on = Awaya balafirê vekirî ye.

@@ -18,6 +18,7 @@ remove = Eemalda
 applets = Rakendid
 replace = Asenda
 save = Salvesta
+ok = Sobib
 unknown = Teadmata
 password = Salasõna
 username = Kasutajanimi

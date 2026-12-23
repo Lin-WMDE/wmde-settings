@@ -1,5 +1,6 @@
 app = Nastavenia
 dbus-connection-error = Nepodarilo sa pripojiť k DBus
+ok = OK
 unknown = Neznáme
 number = { $number }
 

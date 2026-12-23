@@ -1,5 +1,6 @@
 app = Ayarlar
 dbus-connection-error = DBus'a bağlanılamadı
+ok = Tamam
 unknown = Bilinmiyor
 number = { $number }
 

@@ -1,4 +1,5 @@
 dbus-connection-error = Failed to connect to DBus
+ok = OK
 unknown = Unknown
 
 number = { $number }

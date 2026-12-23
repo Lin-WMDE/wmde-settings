@@ -17,6 +17,7 @@ forget-dialog = Esquecer esta rede Wi-Fi?
     .description = Terás que introducir o contrasinal de novo para usar esta rede Wi-Fi no futuro.
 applications = Aplicacións
 dbus-connection-error = Non foi posible conectarse a DBus
+ok = Aceptar
 unknown = Descoñecido
 number = { $number }
 app = Configuración

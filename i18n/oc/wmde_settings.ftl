@@ -23,6 +23,7 @@ airplane-on = Mòde avion activat.
 add-network = Apondre una ret
     .profile = Apondre perfil
 unknown = Desconegut
+ok = D’acòrdi
 light = Clar
 dark = Escur
 appearance = Aparéncia

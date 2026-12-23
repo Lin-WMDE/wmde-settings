@@ -1,5 +1,6 @@
 app = Socruithe
 dbus-connection-error = Theip ar nascadh le DBus
+ok = Ceart go leor
 unknown = Anaithnid
 number = { $number }
 

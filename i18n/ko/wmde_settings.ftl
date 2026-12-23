@@ -273,6 +273,7 @@ start-segment = 시작 영역
 identity = 식별자
 reset-to-default = 기본값으로 되돌리기
 disconnect = 연결 해제
+ok = 확인
 debug = 디버그
 sound = 소리
 number = { $number }
