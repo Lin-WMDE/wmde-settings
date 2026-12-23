@@ -1,7 +1,7 @@
 // Copyright 2024 System76 <info@system76.com>
 // SPDX-License-Identifier: GPL-3.0-only
 //
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -28,6 +28,11 @@ pub struct Page {
     replace_dialog: Vec<(Binding, Action, String)>,
     /// WMDE: a shortcut of the system is disabled, so there is something to bring back.
     stock_disabled: bool,
+    /// WMDE: the keys of the system's own custom shortcuts that other actions have, with the
+    /// names of those shortcuts.
+    stock_taken: Vec<(Binding, String)>,
+    /// WMDE: the names of applications and of their actions by command, once there is a need.
+    names: Option<HashMap<String, String>>,
     task_id: widget::Id,
     name_id: widget::Id,
 }
@@ -40,6 +45,8 @@ impl Default for Page {
             add_shortcut: AddShortcut::default(),
             replace_dialog: Vec::new(),
             stock_disabled: false,
+            stock_taken: Vec::new(),
+            names: None,
             task_id: widget::Id::unique(),
             name_id: widget::Id::unique(),
         }
@@ -244,7 +251,13 @@ impl Page {
                 }
 
                 let task = self.model.update(message);
-                self.stock_disabled = !self.disabled_stock().is_empty();
+                if self.refresh_stock() {
+                    self.reload_rows();
+                    return Task::batch(vec![
+                        task,
+                        keyboard_shortcuts_inhibit::inhibit_shortcuts(false).discard(),
+                    ]);
+                }
                 return task;
             }
 
@@ -255,7 +268,7 @@ impl Page {
                 }
                 self.model.shortcuts_config_set(custom);
                 _ = self.model.on_enter();
-                self.stock_disabled = false;
+                self.refresh_stock();
                 return keyboard_shortcuts_inhibit::inhibit_shortcuts(false).discard();
             }
 
@@ -636,7 +649,67 @@ impl Page {
         binding.description = Some(self.add_shortcut.name.clone());
         let new_action = Action::Spawn(self.add_shortcut.task.clone());
         self.model.config_add(new_action, binding);
+        self.refresh_stock();
+    }
+
+    /// WMDE: looks again at what has become of the system's own custom shortcuts. Returns
+    /// whether a key of theirs that was taken is free, which brings its shortcut back.
+    fn refresh_stock(&mut self) -> bool {
         self.stock_disabled = !self.disabled_stock().is_empty();
+        let taken = self.taken_stock();
+        let before = std::mem::replace(&mut self.stock_taken, taken);
+        before
+            .iter()
+            .any(|(key, _)| !self.stock_taken.iter().any(|(taken, _)| taken == key))
+    }
+
+    /// WMDE: reads the list anew and leaves the open shortcut open.
+    fn reload_rows(&mut self) {
+        let open = self
+            .model
+            .shortcut_context
+            .and_then(|id| self.model.shortcut_models.get(id))
+            .map(|model| model.action.clone());
+        _ = self.model.on_enter();
+        self.model.shortcut_context = open.and_then(|action| {
+            let mut models = self.model.shortcut_models.iter();
+            models
+                .find(|(_, model)| model.action == action)
+                .map(|(id, _)| id)
+        });
+    }
+
+    /// WMDE: the keys of the system's own custom shortcuts that another action has, and what
+    /// those shortcuts are called.
+    fn taken_stock(&mut self) -> Vec<(Binding, String)> {
+        let custom = self.model.shortcuts_config();
+        let defaults = self.model.defaults.0.iter();
+        let mut taken: Vec<_> = defaults
+            .filter_map(|(binding, action)| match (action, custom.0.get(binding)) {
+                (Action::Spawn(command), Some(now)) if now != action && *now != Action::Disable => {
+                    Some((binding.clone(), command.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        if taken.is_empty() {
+            return taken;
+        }
+
+        let names = self.names.get_or_insert_with(|| {
+            let mut names = HashMap::new();
+            for entry in catalog::load(&cosmic::desktop::fde::get_languages_from_env()) {
+                names.entry(entry.command).or_insert(entry.name);
+            }
+            names
+        });
+        for (_, name) in &mut taken {
+            if let Some(known) = names.get(name) {
+                name.clone_from(known);
+            }
+        }
+        taken.sort_by_cached_key(|(binding, name)| (name.to_lowercase(), binding.to_string()));
+        taken
     }
 
     /// WMDE: the keys of the system's own custom shortcuts that the user has disabled. A key
@@ -738,12 +811,13 @@ impl page::Page<crate::pages::Message> for Page {
     fn on_enter(&mut self) -> Task<crate::pages::Message> {
         self.add_shortcut = Default::default();
         _ = self.model.on_enter();
-        self.stock_disabled = !self.disabled_stock().is_empty();
+        self.refresh_stock();
         Task::none()
     }
 
     fn on_leave(&mut self) -> Task<crate::pages::Message> {
         self.model.on_clear();
+        self.names = None;
         keyboard_shortcuts_inhibit::inhibit_shortcuts(false).discard()
     }
 
@@ -870,6 +944,21 @@ fn shortcuts() -> Section<crate::pages::Message> {
                 page.model.view().map(Message::Shortcut)
             };
 
+            // WMDE: the restore button leaves the user's own shortcuts as they are, so this says
+            // what it does not bring back and which key to free for it.
+            let taken = (!page.stock_taken.is_empty()).then(|| {
+                let list: Vec<_> = page
+                    .stock_taken
+                    .iter()
+                    .map(|(key, name)| format!("{name} ({})", super::keys::label(key)))
+                    .collect();
+                widget::text::caption(fl!(
+                    "stock-shortcuts-taken",
+                    count = list.len(),
+                    list = list.join(", ")
+                ))
+            });
+
             let restore_stock = page.stock_disabled.then(|| {
                 widget::button::standard(fl!("stock-shortcuts-restore"))
                     .on_press(Message::RestoreStock)
@@ -885,6 +974,11 @@ fn shortcuts() -> Section<crate::pages::Message> {
                 .apply(widget::container)
                 .width(Length::Fill)
                 .align_x(Alignment::End);
+
+            let content = widget::column::with_capacity(2)
+                .push(content)
+                .push_maybe(taken)
+                .spacing(cosmic::theme::spacing().space_xxs);
 
             widget::column::with_capacity(2)
                 .push(content)
@@ -930,6 +1024,8 @@ mod tests {
             add_shortcut: AddShortcut::default(),
             replace_dialog: Vec::new(),
             stock_disabled: false,
+            stock_taken: Vec::new(),
+            names: Some(HashMap::new()),
             task_id: widget::Id::unique(),
             name_id: widget::Id::unique(),
         }
@@ -1229,6 +1325,84 @@ mod tests {
 
         change(&mut page, "screenshot", F7);
         assert_eq!(custom(&page, "Print"), Some(Action::Disable));
+    }
+
+    /// The stock shortcuts whose keys are taken, as `name (key)`.
+    fn taken(page: &Page) -> Vec<String> {
+        let taken = page.stock_taken.iter();
+        taken
+            .map(|(key, name)| format!("{name} ({})", key.to_string()))
+            .collect()
+    }
+
+    fn page_with_taken_keys(dir: &str) -> Page {
+        let mut page = page_with(
+            dir,
+            &[
+                ("Print", "screenshot"),
+                ("Shift+Print", "screenshot window"),
+                ("Ctrl+Print", "screenshot full"),
+                ("XF86Calculator", "calculator"),
+            ],
+            &[("Print", "own"), ("Shift+Print", "other")],
+        );
+        page.names = Some(HashMap::from([(
+            "screenshot".to_owned(),
+            "Take a picture".to_owned(),
+        )]));
+        _ = page::Page::on_enter(&mut page);
+        page
+    }
+
+    #[test]
+    fn a_stock_shortcut_whose_key_is_taken_is_named_until_the_key_is_free() {
+        let mut page = page_with_taken_keys("wmde-settings-custom-shortcuts-taken-test");
+        // The command stands in for a name nothing declares.
+        assert_eq!(
+            taken(&page),
+            ["screenshot window (Shift+Print)", "Take a picture (Print)"]
+        );
+        assert_eq!(
+            rows(&page),
+            ["calculator", "other", "own", "screenshot full"]
+        );
+
+        // Neither a disabled one nor the restore button is about these keys.
+        let click = |page: &mut Page, name| {
+            let mut models = page.model.shortcut_models.iter();
+            let (id, _) = models.find(|(_, m)| m.description == name).unwrap();
+            _ = page.update(Message::Shortcut(ShortcutMessage::DeleteShortcut(id)));
+        };
+        click(&mut page, "calculator");
+        assert_eq!(taken(&page).len(), 2);
+        _ = page.update(Message::RestoreStock);
+        assert_eq!(taken(&page).len(), 2);
+
+        // The shortcut is back in the list as soon as its key is free.
+        click(&mut page, "own");
+        assert_eq!(taken(&page), ["screenshot window (Shift+Print)"]);
+        assert_eq!(
+            rows(&page),
+            ["calculator", "other", "screenshot", "screenshot full"]
+        );
+    }
+
+    #[test]
+    fn a_shortcut_that_frees_a_stock_key_stays_open() {
+        let mut page = page_with_taken_keys("wmde-settings-custom-shortcuts-free-test");
+        change(&mut page, "own", F9);
+        assert_eq!(taken(&page), ["screenshot window (Shift+Print)"]);
+        assert!(rows(&page).contains(&"screenshot"));
+        let open = page.model.shortcut_context.unwrap();
+        let own = Action::Spawn("own".into());
+        assert_eq!(page.model.shortcut_models[open].action, own);
+        assert_eq!(custom(&page, "F9"), Some(own));
+
+        // It takes the key again.
+        change(&mut page, "own", PRINT);
+        _ = page.update(Message::Shortcut(ShortcutMessage::ApplyReplace));
+        assert_eq!(taken(&page).len(), 2);
+        assert!(!rows(&page).contains(&"screenshot"));
     }
 
     #[test]

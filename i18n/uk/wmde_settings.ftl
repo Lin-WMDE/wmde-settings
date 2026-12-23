@@ -1545,6 +1545,11 @@ media-key = Медіаклавіша
 ## WMDE: bringing back the removed shortcuts of the system, on the Custom shortcuts page
 
 stock-shortcuts-restore = Дефолт
+stock-shortcuts-taken =
+    { $count ->
+        [one] Не діє стандартне сполучення, його клавішу зайняло ваше: { $list }
+       *[other] Не діють стандартні сполучення, їхні клавіші зайняли ваші: { $list }
+    }
 
 ## WMDE: a key of an action on workspaces, on the pages of shortcuts
 

@@ -1703,6 +1703,11 @@ media-key = Media key
 ## WMDE: bringing back the removed shortcuts of the system, on the Custom shortcuts page
 
 stock-shortcuts-restore = Default
+stock-shortcuts-taken =
+    { $count ->
+        [one] A shortcut of the system does not work, as yours has its key: { $list }
+       *[other] Shortcuts of the system do not work, as yours have their keys: { $list }
+    }
 
 ## WMDE: a key of an action on workspaces, on the pages of shortcuts
 
