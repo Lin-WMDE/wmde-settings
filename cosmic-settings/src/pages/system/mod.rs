@@ -3,6 +3,8 @@
 
 #[cfg(feature = "page-about")]
 pub mod about;
+#[cfg(feature = "page-backup")]
+pub mod backup;
 #[cfg(feature = "page-about")]
 pub mod hardware;
 #[cfg(feature = "page-about")]
@@ -34,6 +36,10 @@ impl page::AutoBind<crate::pages::Message> for Page {
         #[cfg(feature = "page-users")]
         {
             page = page.sub_page::<users::Page>();
+        }
+        #[cfg(feature = "page-backup")]
+        {
+            page = page.sub_page::<backup::Page>();
         }
 
         // WMDE: `about` and `hardware` live here as modules but are registered as

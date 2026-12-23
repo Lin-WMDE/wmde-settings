@@ -52,6 +52,9 @@ pub enum Message {
     Appearance(desktop::appearance::Message),
     AppearanceTheme(desktop::appearance::Message),
     AppearancePreview(Option<cosmic::theme::Theme>),
+    /// WMDE: the settings in a file, and snapshots of them.
+    #[cfg(feature = "page-backup")]
+    Backup(system::backup::Message),
     /// WMDE: a runtime applet settings page. Carries the entity of the page it came
     /// from, because these pages are not in `typed_page_ids` and there may be several.
     #[cfg(feature = "wayland")]

@@ -8813,6 +8813,7 @@ dependencies = [
  "wmde-hardware",
  "wmde-optional-components",
  "wmde-printing",
+ "wmde-settings-backup",
  "x25519-dalek",
  "xdgen",
  "xkb-data",

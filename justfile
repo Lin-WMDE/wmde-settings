@@ -87,6 +87,7 @@ check-features:
         for feature in \
             "page-accessibility" \
             "page-about" \
+            "page-backup" \
             "page-bluetooth" \
             "page-date" \
             "page-default-apps" \

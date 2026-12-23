@@ -100,6 +100,8 @@ url = "2.5.9"
 uuid = { version = "1.29", features = ["v4"], optional = true }
 # WMDE: QEMU's bridge ACL, read for the bridges page; its root helper is built on its own.
 wmde-bridge-acl = { path = "../pages/bridge-acl", optional = true }
+# WMDE: the settings in a file, and snapshots of them.
+wmde-settings-backup = { path = "../pages/settings-backup", optional = true }
 # WMDE: IPP to the local cupsd for the printers page.
 wmde-printing = { path = "../pages/printing", optional = true }
 # WMDE: WireGuard keys made in Settings, without wireguard-tools.
@@ -154,6 +156,7 @@ linux = [
     "cosmic-comp-config",
     "page-accessibility",
     "page-about",
+    "page-backup",
     "page-bluetooth",
     "page-date",
     "page-default-apps",
@@ -183,6 +186,8 @@ page-accessibility = [
     "dep:cosmic-settings-a11y-manager-subscription",
 ]
 page-about = ["dep:hostname1-zbus", "dep:zbus"]
+# WMDE: the settings in a file, and snapshots of them.
+page-backup = ["dep:wmde-settings-backup", "page-date", "page-input", "xdg-portal"]
 page-bluetooth = [
     "dep:cosmic-settings-bluetooth-subscription",
     "dep:zbus",
