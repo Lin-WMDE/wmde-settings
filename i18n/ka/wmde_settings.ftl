@@ -143,7 +143,6 @@ desktop = სამუშაო მაგიდა
 identity = იდენტიფიკატორი
 reset-to-default = ნაგულისხმევზე ჩამოყრა
 disconnect = გათიშვა
-ok = დიახ
 app = მორგება
 debug = გამართვა
 number = { $number }

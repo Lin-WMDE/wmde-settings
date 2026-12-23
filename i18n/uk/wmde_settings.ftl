@@ -608,7 +608,6 @@ connect = Зʼєднати
 password = Пароль
 username = Імʼя користувача
 settings = Налаштування
-ok = Гаразд
 add-network = Додати мережу
     .profile = Додати зʼєднання
 add-vpn = Додати VPN

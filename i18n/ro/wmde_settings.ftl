@@ -1,6 +1,5 @@
 app = Setări
 dbus-connection-error = Nu s-a putut conecta la DBus
-ok = OK
 unknown = Necunoscut
 number = { $number }
 

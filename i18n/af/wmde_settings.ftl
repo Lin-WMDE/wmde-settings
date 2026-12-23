@@ -1,6 +1,5 @@
 app = Instellings
 dbus-connection-error = Koppeling aan DBus het misluk
-ok = OK
 unknown = Onbekend
 number = { $number }
 xdg-entry-about = Oor

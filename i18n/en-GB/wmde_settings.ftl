@@ -12,7 +12,6 @@ forget-dialog = Forget this Wi-Fi network?
 disabled = Disabled
 password = Password
 dbus-connection-error = Failed to connect to DBus
-ok = OK
 unknown = Unknown
 identity = Identity
 password-confirm = Confirm password

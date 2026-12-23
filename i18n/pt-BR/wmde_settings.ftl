@@ -1,6 +1,5 @@
 app = Configurações
 dbus-connection-error = Falha de conexão no DBus
-ok = OK
 unknown = Desconhecido
 number = { $number }
 

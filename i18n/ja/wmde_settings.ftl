@@ -505,7 +505,6 @@ power-mode = 電源モード
     .no-backend = バックエンドは見つかれませんでした。 system76-powerまたはpower-profiles-daemonをインストールして下さい。
 cancel = キャンセル
 dbus-connection-error = DBus接続エラー
-ok = OK
 password-confirm = パスワードの確認
 default = デフォルト
 interface-font = システムフォント

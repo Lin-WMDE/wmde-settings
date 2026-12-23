@@ -127,7 +127,6 @@ desktop = ਡੈਸਕਟਾਪ
 identity = ਪਛਾਣ
 reset-to-default = ਮੂਲ ਲਈ ਮੁੜ-ਸੈੱਟ ਕਰੋ
 disconnect = ਡਿਸ-ਕਨੈਕਟ
-ok = ਠੀਕ ਹੈ
 app = ਸੈਟਿੰਗਾਂ
 sound = ਸਾਊਂਡ
 number = { $number }

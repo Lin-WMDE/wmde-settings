@@ -320,7 +320,6 @@ touchpad = Touchpad
     .acceleration = Povolit zrychlení touchpadu
     .speed = Rychlost touchpadu
 dbus-connection-error = Selhalo připojení k DBus
-ok = OK
 add-vpn = Přidat VPN
 airplane-on = Letadlový režim je zapnut.
 cable-unplugged = Kabel odpojen

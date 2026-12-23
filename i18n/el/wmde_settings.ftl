@@ -7,7 +7,6 @@ remove = Αφαίρεση
 import = Εισαγωγή
 username = Όνομα χρήστη
 light = Ανοιχτόχρωμο
-ok = OK
 applets = Μικροεφαρμογές
 dbus-connection-error = Αποτυχία σύνδεσης στο DBus
 dark = Σκουρόχρωμο

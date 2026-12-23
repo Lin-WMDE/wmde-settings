@@ -1,7 +1,6 @@
 app = Configuración
 unknown = Desconocido
 dbus-connection-error = Error al conectar con DBus
-ok = Aceptar
 number = { $number }
 
 ## Network & Wireless

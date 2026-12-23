@@ -17,7 +17,6 @@ connect = Tengjast
 username = Notandanafn
 close = Loka
 dbus-connection-error = Náði ekki að tengjast DBus
-ok = Í lagi
 unknown = Óþekkt
 number = { $number }
 add-network = Add network

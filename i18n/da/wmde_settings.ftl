@@ -1,6 +1,5 @@
 app = Indstillinger
 dbus-connection-error = Kunne ikke oprette forbindelse til DBus
-ok = OK
 unknown = Ukendt
 number = { $number }
 

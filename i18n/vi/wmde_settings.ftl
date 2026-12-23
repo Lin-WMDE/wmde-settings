@@ -1,4 +1,3 @@
-ok = OK
 unknown = Không xác định
 add-vpn = Thêm VPN
 airplane-on = Chế độ máy bay đang bật.

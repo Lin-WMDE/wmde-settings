@@ -1,6 +1,5 @@
 app = إعدادات
 dbus-connection-error = تعذر الاتصال بـDBus
-ok = حسنًا
 unknown = مجهول
 number = { $number }
 xdg-entry-about = عن

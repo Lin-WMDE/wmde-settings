@@ -3,7 +3,6 @@ known-networks = Tunnetut verkot
 unknown = Tuntematon
 connecting = Yhdistetään…
 disconnect = Katkaise yhteys
-ok = OK
 app = Asetukset
 number = { $number }
 dbus-connection-error = DBusiin yhdistäminen epäonnistui

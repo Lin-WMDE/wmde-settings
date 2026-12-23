@@ -20,7 +20,6 @@ forget-dialog = Vai aizmirst šo Wi-Fi tīklu?
     .description = Lai turpmāk lietotu šo Wi-Fi tīklu, būs atkal jāievada parole.
 applications = Lietotnes
 dbus-connection-error = Neizdevās savienoties ar DBus
-ok = Labi
 unknown = Nezināms
 number = { $number }
 app = Iestatījumi
