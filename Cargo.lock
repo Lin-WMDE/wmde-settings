@@ -8823,6 +8823,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "wmde-settings-backup"
+version = "0.1.0"
+dependencies = [
+ "cosmic-comp-config",
+ "cosmic-config",
+ "cosmic-settings-config",
+ "cosmic-theme",
+ "cosmic-theme-bundle-config",
+ "fontdb",
+ "jiff 1.0.3",
+ "ron",
+ "serde",
+ "tempfile",
+ "tracing",
+ "walkdir",
+ "wmde-bg-config",
+ "xdg",
+ "zip",
+]
+
+[[package]]
 name = "write16"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

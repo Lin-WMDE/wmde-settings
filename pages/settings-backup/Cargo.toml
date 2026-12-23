@@ -1,0 +1,25 @@
+[package]
+name = "wmde-settings-backup"
+version = "0.1.0"
+edition = "2024"
+rust-version.workspace = true
+license = "GPL-3.0-only"
+description = "The settings of WMDE in one file: export, import and snapshots"
+publish = false
+
+[dependencies]
+cosmic-bg-config.workspace = true
+cosmic-comp-config.workspace = true
+cosmic-config.workspace = true
+cosmic-settings-config = { git = "https://github.com/pop-os/cosmic-settings-daemon" }
+cosmic-theme.workspace = true
+cosmic-theme-bundle-config = { path = "../../theme-bundle-config" }
+fontdb.workspace = true
+jiff = "1.0"
+ron.workspace = true
+serde.workspace = true
+tempfile = "3"
+tracing.workspace = true
+walkdir.workspace = true
+xdg = "3.0"
+zip.workspace = true
