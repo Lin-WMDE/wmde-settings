@@ -38,6 +38,29 @@ const MAX_PATH: usize = 1024;
 const MAX_ASSET_ID: usize = 140;
 const MAX_PACKAGE_ID: usize = 80;
 
+/// WMDE: how much an archive may unpack to. Icon themes hold tens of thousands of small files, so
+/// the number of entries is generous and the size is what stops an archive made to fill the disk.
+const LIMITS: Limits = Limits {
+    bytes: 512 * 1024 * 1024,
+    entries: 200_000,
+};
+
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+    bytes: u64,
+    entries: usize,
+}
+
+impl Limits {
+    fn too_large(self) -> Error {
+        Error::Archive(format!(
+            "the look takes more than {} MiB or {} files",
+            self.bytes / (1024 * 1024),
+            self.entries
+        ))
+    }
+}
+
 /// A bundle written out as one file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Manifest {
@@ -560,7 +583,7 @@ impl Store {
             .prefix(".cosmic-theme-import-")
             .tempdir_in(&data)
             .map_err(|err| Error::Io(data.clone(), err))?;
-        extract(&mut archive, temp.path())?;
+        extract(&mut archive, temp.path(), LIMITS)?;
 
         let source_root = temp.path().join(CONFIG_ROOT);
         // WMDE: cosmic-config reads a custom path from its `wmde` child.
@@ -1151,6 +1174,11 @@ fn write_archive(
         .unix_permissions(0o644);
 
     let written = (|| {
+        // WMDE: an archive past the limits of import would never be read back.
+        if configs.len() + files.len() + 1 > LIMITS.entries {
+            return Err(LIMITS.too_large());
+        }
+        let mut left = LIMITS.bytes;
         zip.start_file(
             format!("{BUNDLE_ID}{}{METAINFO_SUFFIX}", manifest.slug),
             text,
@@ -1165,7 +1193,9 @@ fn write_archive(
         for (source, name) in files {
             let mut from = File::open(source).map_err(|err| Error::Io(source.clone(), err))?;
             zip.start_file(name.as_str(), binary)?;
-            io::copy(&mut from, &mut zip).map_err(|err| Error::Io(source.clone(), err))?;
+            let copied = io::copy(&mut (&mut from).take(left.saturating_add(1)), &mut zip)
+                .map_err(|err| Error::Io(source.clone(), err))?;
+            left = left.checked_sub(copied).ok_or_else(|| LIMITS.too_large())?;
         }
         zip.finish()?;
         Ok::<(), Error>(())
@@ -1213,7 +1243,11 @@ fn read_manifest(archive: &mut ZipArchive<File>) -> Result<Manifest, Error> {
     Manifest::from_xml(&bytes)
 }
 
-fn extract(archive: &mut ZipArchive<File>, into: &Path) -> Result<(), Error> {
+fn extract(archive: &mut ZipArchive<File>, into: &Path, limits: Limits) -> Result<(), Error> {
+    if archive.len() > limits.entries {
+        return Err(limits.too_large());
+    }
+    let mut left = limits.bytes;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;
         let Some(name) = entry.enclosed_name() else {
@@ -1244,7 +1278,12 @@ fn extract(archive: &mut ZipArchive<File>, into: &Path) -> Result<(), Error> {
             fs::create_dir_all(parent).map_err(|err| Error::Io(parent.to_path_buf(), err))?;
         }
         let mut out = File::create(&target).map_err(|err| Error::Io(target, err))?;
-        io::copy(&mut entry, &mut out).map_err(|err| Error::Io(into.to_path_buf(), err))?;
+        // WMDE: counted while unpacking, the size an entry declares is only its word for it.
+        let written = io::copy(&mut entry.by_ref().take(left.saturating_add(1)), &mut out)
+            .map_err(|err| Error::Io(into.to_path_buf(), err))?;
+        left = left
+            .checked_sub(written)
+            .ok_or_else(|| limits.too_large())?;
     }
     Ok(())
 }
@@ -1445,4 +1484,52 @@ fn key_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, Error> {
     }
     keys.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(keys)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn archive_of(entries: &[(&str, usize)]) -> (tempfile::TempDir, ZipArchive<File>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("look.zip");
+        let mut zip = ZipWriter::new(File::create(&path).unwrap());
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name, size) in entries {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(&vec![0; *size]).unwrap();
+        }
+        zip.finish().unwrap();
+        let archive = ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        (dir, archive)
+    }
+
+    #[test]
+    fn an_archive_over_the_size_limit_is_refused() {
+        let limits = Limits {
+            bytes: 1000,
+            entries: 10,
+        };
+        // Each entry fits, together they do not.
+        let (dir, mut archive) = archive_of(&[("data/a", 600), ("data/b", 600)]);
+        let into = dir.path().join("out");
+        assert!(extract(&mut archive, &into, limits).is_err());
+
+        let (dir, mut archive) = archive_of(&[("data/a", 600), ("data/b", 400)]);
+        let into = dir.path().join("out");
+        extract(&mut archive, &into, limits).unwrap();
+        assert_eq!(fs::metadata(into.join("data/b")).unwrap().len(), 400);
+    }
+
+    #[test]
+    fn an_archive_over_the_entry_limit_is_refused() {
+        let limits = Limits {
+            bytes: 1000,
+            entries: 1,
+        };
+        let (dir, mut archive) = archive_of(&[("data/a", 1), ("data/b", 1)]);
+        let into = dir.path().join("out");
+        assert!(extract(&mut archive, &into, limits).is_err());
+        assert!(!into.exists());
+    }
 }

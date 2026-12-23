@@ -14,7 +14,7 @@ pub mod app_shortcuts;
 pub mod catalog;
 pub mod custom;
 // WMDE: which key was pressed, and what to call it.
-mod keys;
+pub(crate) mod keys;
 pub mod manage_windows;
 pub mod move_window;
 pub mod nav;
@@ -697,7 +697,7 @@ fn all_system_actions() -> &'static [Action] {
     ]
 }
 
-fn localize_action(action: &Action) -> String {
+pub(crate) fn localize_action(action: &Action) -> String {
     #[allow(deprecated)]
     match action {
         Action::Close => fl!("manage-windows", "close"),

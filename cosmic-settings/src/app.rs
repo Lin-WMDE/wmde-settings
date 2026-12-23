@@ -239,6 +239,10 @@ impl cosmic::Application for SettingsApp {
         // border padding on that side.
         app.core.window.nav_bar_flush = true;
 
+        // WMDE: an import that was cut short goes back before any page reads the settings.
+        #[cfg(feature = "page-backup")]
+        system::backup::recover();
+
         // WMDE: About and Hardware are top-level pages, and About is first - the app
         // opens on it. Order of these calls IS the order of the nav bar, and the pages of
         // one `NavGroup` go together: the list draws a header where the group changes.
@@ -636,6 +640,13 @@ impl cosmic::Application for SettingsApp {
                 #[cfg(feature = "page-about")]
                 crate::pages::Message::About(message) => {
                     if let Some(page) = self.pages.page_mut::<system::about::Page>() {
+                        return page.update(message).map(Into::into);
+                    }
+                }
+                // WMDE: the settings in a file, and snapshots of them.
+                #[cfg(feature = "page-backup")]
+                crate::pages::Message::Backup(message) => {
+                    if let Some(page) = self.pages.page_mut::<system::backup::Page>() {
                         return page.update(message).map(Into::into);
                     }
                 }

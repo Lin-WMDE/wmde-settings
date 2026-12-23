@@ -86,3 +86,10 @@ This document provides a regression testing checklist for WMDE Settings and the 
 #### About
 
 - [ ] Changing hostname works (check terminal prompt).
+
+#### Settings backup
+
+- [ ] Export, reset `~/.config/wmde`, import: the desktop looks and behaves as before.
+- [ ] The panel stays in place when the file comes from a computer with other monitors.
+- [ ] Commands of a foreign file are listed before the import, and "Import without commands" leaves them out.
+- [ ] Restoring a snapshot brings back the settings, and Settings shows them after it opens again.

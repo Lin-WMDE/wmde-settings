@@ -132,6 +132,17 @@ pub fn bundle_id(slug: &str, part: Part) -> String {
     format!("{NAME}.{slug}.{}", part.suffix())
 }
 
+/// WMDE: note that the one-time migrations are done, for settings brought from another machine.
+/// Run over them, the migrations would save the look that was brought as a custom one.
+pub fn mark_migrated(state_dir: &Path) -> Result<(), Error> {
+    fs::create_dir_all(state_dir).map_err(|err| Error::Io(state_dir.to_path_buf(), err))?;
+    for name in [TOOLKIT_MIGRATION, CUSTOM_THEMES_MIGRATION] {
+        let marker = state_dir.join(name);
+        fs::write(&marker, b"").map_err(|err| Error::Io(marker, err))?;
+    }
+    Ok(())
+}
+
 /// The directory that holds the cosmic config entries.
 pub fn config_dir() -> Option<PathBuf> {
     cosmic_config::get_config_dir().map(|dir| dir.join("wmde"))

@@ -581,9 +581,23 @@ fn format_date(date: &DateTime<Gregorian>, military: bool, show_seconds: bool) -
     dtf.format(date).to_string()
 }
 
-fn update_local_time() -> DateTime<Gregorian> {
-    let now = jiff::ZonedDateTime::now();
+/// WMDE: a moment in the time zone of the user, written with the hours of the clock on the panel.
+#[cfg(feature = "page-backup")]
+pub(crate) fn format_moment(moment: jiff::Timestamp) -> String {
+    let military = cosmic_config::Config::new("fun.wmde.AppletTime", 1)
+        .ok()
+        .and_then(|config| config.get("military_time").ok())
+        .unwrap_or_else(get_locale_default_24h);
+    let local = moment.to_zoned_datetime(jiff::tz::TimeZone::system());
 
+    format_date(&date_time(&local), military, false)
+}
+
+fn update_local_time() -> DateTime<Gregorian> {
+    date_time(&jiff::ZonedDateTime::now())
+}
+
+fn date_time(now: &jiff::ZonedDateTime) -> DateTime<Gregorian> {
     DateTime {
         date: Date::try_new_gregorian(now.year() as i32, now.month() as u8, now.day() as u8)
             .unwrap(),
