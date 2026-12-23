@@ -44,7 +44,8 @@ conflicts=('wmde-sysinfo')
 # Printers (Devices > Printers): IPP to cupsd's local socket for reading, pkexec starts
 # /usr/lib/wmde/wmde-print-helper for lpadmin and friends. CUPS stays optional: it comes with
 # the printing optional component, and without it the page points there.
-depends=('glibc' 'gcc-libs' 'wayland' 'libxkbcommon' 'libinput' 'udev'
+# noto-fonts: the toolkit embeds no fonts, the interface is drawn with Noto Sans.
+depends=('glibc' 'gcc-libs' 'noto-fonts' 'wayland' 'libxkbcommon' 'libinput' 'udev'
          'pipewire' 'fontconfig' 'expat' 'dav1d' 'hwdata'
          'hicolor-icon-theme' 'pacman-contrib' 'fakeroot' 'polkit' 'systemd' 'sudo')
 # Sibling WMDE forks consumed as local path/patch crates at build time; runtime
