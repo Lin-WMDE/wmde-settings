@@ -752,7 +752,9 @@ fn backdrop<'a>(card: &'a Card) -> Element<'a, crate::pages::Message> {
         Preview::Image(handle) => widget::image(handle.clone())
             .width(Length::Fixed(CARD_WIDTH))
             .height(Length::Fixed(CARD_HEIGHT))
-            .content_fit(cosmic::iced::ContentFit::Cover)
+            // WMDE: already in the card's shape. Cover would draw past the card: a picture is
+            // not clipped to its bounds.
+            .content_fit(cosmic::iced::ContentFit::Fill)
             .border_radius(radius)
             .into(),
         Preview::Wallpaper(_, color) | Preview::Color(color) => {
@@ -847,13 +849,30 @@ pub async fn wallpaper_handle(path: PathBuf) -> Option<cosmic::widget::image::Ha
         .await
         .ok()
         .flatten()?;
-    let display = thumbnail.1;
+    let display = cropped(&thumbnail.1);
 
     Some(cosmic::widget::image::Handle::from_rgba(
         display.width(),
         display.height(),
         display.into_raw(),
     ))
+}
+
+/// WMDE: the middle of a picture in the shape of a card.
+fn cropped(picture: &image::RgbaImage) -> image::RgbaImage {
+    let (width, height) = picture.dimensions();
+    let shape = CARD_WIDTH / CARD_HEIGHT;
+    let across = ((height as f32 * shape).round() as u32).clamp(1, width.max(1));
+    let down = ((width as f32 / shape).round() as u32).clamp(1, height.max(1));
+
+    image::imageops::crop_imm(
+        picture,
+        width.saturating_sub(across) / 2,
+        height.saturating_sub(down) / 2,
+        across,
+        down,
+    )
+    .to_image()
 }
 
 pub fn wallpaper_loaded(
@@ -881,4 +900,21 @@ pub fn wallpaper_loaded(
 
 fn colored(color: cosmic::iced::Color) -> wallpaper::Color {
     wallpaper::Color::Single([color.r, color.g, color.b])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_picture_takes_the_shape_of_the_card() {
+        for (width, height) in [(300, 169), (169, 300), (204, 138), (300, 30)] {
+            let card = cropped(&image::RgbaImage::new(width, height));
+            let (across, down) = card.dimensions();
+            assert!(across <= width && down <= height);
+            assert!(across == width || down == height);
+            let off = across as f32 - down as f32 * CARD_WIDTH / CARD_HEIGHT;
+            assert!(off.abs() < 1.5, "{width}x{height} became {across}x{down}");
+        }
+    }
 }
