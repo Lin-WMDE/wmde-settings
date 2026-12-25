@@ -36,6 +36,21 @@ const DROPDOWN_TEXT_EDITOR: usize = 8;
 const NOTEPAD_APP_ID: &str = "fun.wmde.Edit";
 const TEXT_EDITOR_MIMES: [&str; 2] = ["application/x-zerosize", "text/plain"];
 
+// WMDE: music and video registered outside audio/* and video/*. wmde-session's mimeapps list
+// gives these to VLC along with the two groups, so the choice of another player covers them too.
+const AUDIO_MIMES: [&str; 3] = [
+    "application/vnd.ms-wpl",
+    "application/x-shorten",
+    "application/xspf+xml",
+];
+const VIDEO_MIMES: [&str; 5] = [
+    "application/mxf",
+    "application/vnd.apple.mpegurl",
+    "application/vnd.ms-asf",
+    "application/vnd.rn-realmedia",
+    "application/x-matroska",
+];
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, PartialOrd, Ord)]
 pub enum Category {
     Audio,
@@ -198,6 +213,7 @@ impl Page {
                                 "audio/mp3",
                                 "x-content/audio-cdda",
                             ])
+                            .chain(AUDIO_MIMES)
                             .collect();
                         &mime_types
                     }),
@@ -226,6 +242,7 @@ impl Page {
                             .iter()
                             .map(|m| m.essence_str())
                             .filter(|m| m.starts_with("video"))
+                            .chain(VIDEO_MIMES)
                             .collect();
                         &mime_types
                     }),
