@@ -16,7 +16,7 @@ use cosmic::widget::{self, button, column, container, flex_row, icon, row, space
 use cosmic::{Apply, Element, Task};
 use cosmic_settings_page::Section;
 use cosmic_settings_wallpaper as wallpaper;
-use cosmic_theme_bundle_config::{Bundle, Mode, Part, Store};
+use cosmic_theme_bundle_config::{Bundle, Error, Mode, Part, Store};
 
 use super::{Message, Page};
 use crate::pages::desktop::wallpaper::widgets::color_image;
@@ -329,19 +329,16 @@ impl Import {
     }
 }
 
-pub fn import_archive(path: &Path, name: Option<&str>) -> Result<String, String> {
-    let store = Store::new().map_err(|error| error.to_string())?;
-    store
+pub fn import_archive(path: &Path, name: Option<&str>) -> Result<String, Error> {
+    Store::new()?
         .import_archive(path, name)
         .map(|bundle| bundle.name)
-        .map_err(|error| error.to_string())
 }
 
-pub fn import_theme(path: &Path, name: Option<&str>) -> Result<String, String> {
-    let content =
-        fs::read_to_string(path).map_err(|error| format!("failed to read theme RON: {error}"))?;
+pub fn import_theme(path: &Path, name: Option<&str>) -> Result<String, Error> {
+    let content = fs::read_to_string(path).map_err(|error| Error::Io(path.to_owned(), error))?;
     let builder: ThemeBuilder = ron::de::from_str(&content)
-        .map_err(|error| format!("failed to parse theme RON: {error}"))?;
+        .map_err(|error| Error::Archive(format!("failed to parse theme RON: {error}")))?;
     let fallback = path
         .file_stem()
         .and_then(|name| name.to_str())
@@ -349,12 +346,37 @@ pub fn import_theme(path: &Path, name: Option<&str>) -> Result<String, String> {
     let name = name
         .filter(|name| !name.trim().is_empty())
         .or(fallback)
-        .ok_or_else(|| "a theme needs a name".to_owned())?;
-    let store = Store::new().map_err(|error| error.to_string())?;
-    store
+        .ok_or(Error::Name)?;
+    Store::new()?
         .import_theme_builder(&builder, name)
         .map(|bundle| bundle.name)
-        .map_err(|error| error.to_string())
+}
+
+/// WMDE: what a failed import is told as; the details are in the journal.
+pub fn import_failure(why: &Error) -> String {
+    use std::io::ErrorKind;
+
+    match why {
+        Error::TooLarge(_) => fl!("theme-import-failed", "too-large"),
+        // Damaged bytes: not text in a theme file, a cut or broken entry in an archive.
+        Error::Io(_, why)
+            if matches!(
+                why.kind(),
+                ErrorKind::InvalidData | ErrorKind::InvalidInput | ErrorKind::UnexpectedEof
+            ) =>
+        {
+            fl!("theme-import-failed", "not-a-theme")
+        }
+        Error::Archive(_) | Error::Zip(_) => fl!("theme-import-failed", "not-a-theme"),
+        _ => fl!("theme-import-failed", "system"),
+    }
+}
+
+pub fn import_failure_dialog(why: &str) -> Element<'_, Message> {
+    widget::alert(fl!("theme-import-failed"), Message::ImportCancel)
+        .icon(icon::from_name("dialog-error-symbolic").size(64))
+        .body(why)
+        .into()
 }
 
 pub fn rename(slug: &str, name: &str) -> Result<String, String> {

@@ -211,6 +211,8 @@ pub enum Error {
     Slug(String),
     Zip(zip::result::ZipError),
     Archive(String),
+    /// WMDE: the archive goes over a limit on its size or its number of files.
+    TooLarge(String),
     NoDataDir,
 }
 
@@ -233,7 +235,7 @@ impl std::fmt::Display for Error {
             Self::UnknownBundle(slug) => write!(f, "unknown theme bundle '{slug}'"),
             Self::Slug(slug) => write!(f, "not a theme bundle slug: {slug:.64}"),
             Self::Zip(err) => write!(f, "zip: {err}"),
-            Self::Archive(reason) => f.write_str(reason),
+            Self::Archive(reason) | Self::TooLarge(reason) => f.write_str(reason),
             Self::NoDataDir => f.write_str("no data directory"),
         }
     }

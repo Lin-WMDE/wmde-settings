@@ -14,6 +14,8 @@ pub mod theme_bundles;
 pub mod theme_manager;
 pub mod wallpaper;
 
+use std::sync::Arc;
+
 use cosmic::app::ContextDrawer;
 //TODO: use embedded cosmic-files for portability
 use cosmic::config::CosmicTk;
@@ -73,6 +75,8 @@ pub struct Page {
     activating: Option<String>,
 
     import: Option<theme_bundles::Import>,
+    /// WMDE: why the last import did not work, shown until it is closed.
+    import_failure: Option<String>,
     rename: Option<theme_bundles::Rename>,
 
     tk_config: Option<Config>,
@@ -137,6 +141,7 @@ impl From<theme_manager::Manager> for Page {
             decks: Vec::new(),
             activating: None,
             import: None,
+            import_failure: None,
             rename: None,
             tk_config,
             apply_theme_global: cosmic::config::apply_theme_global(),
@@ -161,7 +166,7 @@ pub enum Message {
     BundleActivated(String, Result<(), String>),
     BundleDeleted(String, Result<(), String>),
     BundleImport,
-    BundleImported(Result<String, String>),
+    BundleImported(Result<String, Arc<cosmic_theme_bundle_config::Error>>),
     Open(cosmic_theme_bundle_config::Mode),
     ExportTheme,
     ExportThemeFile(Option<std::path::PathBuf>),
@@ -454,14 +459,19 @@ impl Page {
                         {
                             theme_bundles::import_archive(&path, name)
                         } else {
-                            Err("select a .zip bundle or .ron theme file".to_owned())
+                            Err(cosmic_theme_bundle_config::Error::Archive(
+                                "select a .zip bundle or .ron theme file".to_owned(),
+                            ))
                         };
-                        Message::BundleImported(result)
+                        Message::BundleImported(result.map_err(Arc::new))
                     }));
                 }
             }
 
-            Message::ImportCancel => self.import = None,
+            Message::ImportCancel => {
+                self.import = None;
+                self.import_failure = None;
+            }
 
             Message::BundleImported(result) => match result {
                 Ok(_) => {
@@ -469,7 +479,10 @@ impl Page {
                         Message::BundlesLoaded(theme_bundles::load())
                     }));
                 }
-                Err(error) => tracing::error!(?error, "failed to read a theme bundle archive"),
+                Err(error) => {
+                    tracing::error!(%error, "failed to import a theme");
+                    self.import_failure = Some(theme_bundles::import_failure(&error));
+                }
             },
 
             Message::Autoswitch(enabled) => self.theme_manager.auto_switch(enabled),
@@ -929,8 +942,10 @@ impl page::Page<crate::pages::Message> for Page {
     fn dialog_cancel(&self) -> Option<crate::pages::Message> {
         let message = if self.rename.is_some() {
             Message::RenameCancel
+        } else if self.import.is_some() || self.import_failure.is_some() {
+            Message::ImportCancel
         } else {
-            self.import.as_ref().map(|_| Message::ImportCancel)?
+            return None;
         };
         Some(crate::pages::Message::Appearance(message))
     }
@@ -939,6 +954,11 @@ impl page::Page<crate::pages::Message> for Page {
         if let Some(rename) = self.rename.as_ref() {
             return Some(
                 theme_bundles::rename_dialog(rename).map(crate::pages::Message::Appearance),
+            );
+        }
+        if let Some(why) = self.import_failure.as_deref() {
+            return Some(
+                theme_bundles::import_failure_dialog(why).map(crate::pages::Message::Appearance),
             );
         }
         self.import.as_ref().map(|import| {

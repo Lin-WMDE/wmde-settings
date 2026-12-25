@@ -53,7 +53,7 @@ struct Limits {
 
 impl Limits {
     fn too_large(self) -> Error {
-        Error::Archive(format!(
+        Error::TooLarge(format!(
             "the look takes more than {} MiB or {} files",
             self.bytes / (1024 * 1024),
             self.entries

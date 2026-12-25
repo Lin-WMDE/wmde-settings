@@ -1788,3 +1788,10 @@ settings-backup-error =
     .no-room = There is no room on the disk. Nothing has changed.
     .no-access = There is no access to the file or the folder. Nothing has changed.
     .system = Nothing has changed.
+
+## WMDE: a theme file, on the Appearance page
+
+theme-import-failed = The theme was not imported
+    .not-a-theme = The file is not a theme, is damaged or has a format that is not supported.
+    .too-large = The theme is too large.
+    .system = Could not read the file or save the theme.
