@@ -69,6 +69,18 @@ pub struct Access {
     pub own_line: bool,
 }
 
+impl Access {
+    /// Letting virtual machines use the bridge, or no longer letting them, changes the file.
+    #[must_use]
+    pub fn needs_edit(self, allow: bool) -> bool {
+        if allow {
+            !self.allowed && !self.own_line
+        } else {
+            self.own_line
+        }
+    }
+}
+
 /// The rules of the file at `path` and of the files it includes, in order. `read` reads a
 /// file; a missing main file reads as empty.
 ///
@@ -270,6 +282,19 @@ mod tests {
             "br0"
         ));
         assert!(!allowed(&[Rule::Allow("br0".into()), Rule::DenyAll], "br0"));
+    }
+
+    #[test]
+    fn only_a_change_of_the_file_needs_the_helper() {
+        let access = |allowed, own_line| Access { allowed, own_line };
+        assert!(access(false, false).needs_edit(true));
+        assert!(!access(true, true).needs_edit(true));
+        // `allow all` covers the bridge.
+        assert!(!access(true, false).needs_edit(true));
+        // The line is there, a `deny` outweighs it.
+        assert!(!access(false, true).needs_edit(true));
+        assert!(access(true, true).needs_edit(false));
+        assert!(!access(true, false).needs_edit(false));
     }
 
     #[test]

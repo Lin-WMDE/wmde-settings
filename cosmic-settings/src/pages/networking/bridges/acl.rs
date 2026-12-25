@@ -16,8 +16,15 @@ pub enum Failure {
     Failed,
 }
 
-/// Adds or removes the `allow` line of one bridge.
+/// Adds or removes the `allow` line of one bridge. Asks for no password when the file needs no
+/// change; a file the user cannot read is left to the helper.
 pub async fn set(bridge: &str, allow: bool) -> Result<(), Failure> {
+    if wmde_bridge_acl::access(&[bridge])
+        .is_ok_and(|access| access.iter().all(|access| !access.needs_edit(allow)))
+    {
+        return Ok(());
+    }
+
     // pkexec answers 127 for a missing program as for a refusal; say which it is.
     if !Path::new(HELPER_PATH).exists() {
         tracing::error!(path = HELPER_PATH, "the bridge ACL helper is not installed");
