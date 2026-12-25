@@ -442,6 +442,10 @@ impl Page {
                 } else {
                     fl!("dismantle-dialog", "cards", cards = bridge.ports.join(", "))
                 };
+                if bridge.has_guests {
+                    body.push('\n');
+                    body.push_str(&fl!("dismantle-dialog", "guests"));
+                }
                 let vlans: Vec<&str> = snapshot
                     .vlans
                     .iter()

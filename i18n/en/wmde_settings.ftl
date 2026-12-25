@@ -1341,6 +1341,7 @@ bridge-dialog = New bridge
 dismantle-dialog = Dismantle bridge { $name }?
     .cards = Card { $cards } will return to its former connection.
     .no-cards = The bridge will be removed.
+    .guests = Virtual machines are running on this bridge. They will be left without a network, and a new bridge will not give it back: such a machine has to be turned off and started again.
     .vlans = These VLANs will be removed with the bridge: { $vlans }.
     .acl = QEMU virtual machines will lose it: its line goes from /etc/qemu/bridge.conf.
     .confirm = Dismantle

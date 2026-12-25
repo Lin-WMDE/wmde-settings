@@ -55,7 +55,10 @@ pub struct Card {
 pub struct Bridge {
     pub uuid: Arc<str>,
     pub interface: String,
+    /// The cards in the bridge.
     pub ports: Vec<String>,
+    /// Running virtual machines are on the bridge.
+    pub has_guests: bool,
     pub active: bool,
     /// What QEMU's ACL says about the bridge.
     pub acl: wmde_bridge_acl::Access,
@@ -102,6 +105,7 @@ pub async fn snapshot(nm: &NetworkManager) -> Result<Snapshot, Error> {
                 uuid,
                 interface: interface_of(connection),
                 ports: Vec::new(),
+                has_guests: false,
                 active,
                 acl: wmde_bridge_acl::Access::default(),
             }),
@@ -133,7 +137,11 @@ pub async fn snapshot(nm: &NetworkManager) -> Result<Snapshot, Error> {
             .iter_mut()
             .find(|bridge| *bridge.uuid == controller || bridge.interface == controller)
         {
-            bridge.ports.push(card.clone());
+            if is_guest(connection) {
+                bridge.has_guests = true;
+            } else {
+                bridge.ports.push(card.clone());
+            }
         }
     }
 
@@ -300,7 +308,7 @@ pub async fn create_bridge(nm: &NetworkManager, request: NewBridge) -> Result<Ar
 }
 
 /// Removes the bridge with its ports and the VLANs on it, and brings the card's former profile
-/// back up.
+/// back up. The interfaces of virtual machines are left alone: they are the machines' own.
 pub async fn dismantle_bridge(nm: &NetworkManager, uuid: &str) -> Result<(), Error> {
     let saved = nm.list_saved_connections().await?;
     let bridge = saved
@@ -313,8 +321,9 @@ pub async fn dismantle_bridge(nm: &NetworkManager, uuid: &str) -> Result<(), Err
     let ports: Vec<&SavedConnection> = saved
         .iter()
         .filter(|connection| {
-            port_of(connection)
-                .is_some_and(|controller| controller == uuid || controller == interface)
+            !is_guest(connection)
+                && port_of(connection)
+                    .is_some_and(|controller| controller == uuid || controller == interface)
         })
         .collect();
     let vlans = saved.iter().filter(|connection| {
@@ -442,6 +451,12 @@ fn port_of(connection: &SavedConnection) -> Option<String> {
     (port_type.as_deref() == Some("bridge"))
         .then(|| backend::controller_of(connection))
         .flatten()
+}
+
+/// The connection stands for the tap of a running virtual machine. QEMU makes the tap itself, so
+/// NetworkManager keeps its connection in memory only; a saved one is the user's own.
+fn is_guest(connection: &SavedConnection) -> bool {
+    connection.unsaved && connection.connection_type == "tun"
 }
 
 fn method(method: &str) -> Result<HashMap<String, nmrs::raw::zvariant::OwnedValue>, Error> {
