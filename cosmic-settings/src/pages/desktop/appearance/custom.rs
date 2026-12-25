@@ -311,6 +311,7 @@ impl Page {
 
                         let chosen = cosmic::dialog::file_chooser::save::Dialog::new()
                             .modal(true)
+                            .title(fl!("theme-file", "export-title"))
                             .file_name(name)
                             .save_file()
                             .await;

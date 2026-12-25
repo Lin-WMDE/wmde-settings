@@ -391,6 +391,7 @@ impl Page {
                     );
                     let chosen = file_chooser::open::Dialog::new()
                         .modal(true)
+                        .title(fl!("theme-file", "import-title"))
                         .filter(FileFilter::new(&description).glob("*.zip").glob("*.ron"))
                         .open_file()
                         .await;

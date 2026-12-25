@@ -1232,6 +1232,7 @@ applet-settings-reset = Reset to defaults
 applet-settings-open = Open
 applet-settings-icon-file = Other file...
 applet-settings-icon-files = Pictures
+applet-settings-icon-title = Select a picture
 
 components = Components
 
@@ -1791,6 +1792,9 @@ settings-backup-error =
 
 ## WMDE: a theme file, on the Appearance page
 
+theme-file =
+    .export-title = Export theme
+    .import-title = Select a theme file
 theme-import-failed = The theme was not imported
     .not-a-theme = The file is not a theme, is damaged or has a format that is not supported.
     .too-large = The theme is too large.

@@ -1073,6 +1073,7 @@ applet-settings-reset = Скинути до типових
 applet-settings-open = Відкрити
 applet-settings-icon-file = Інший файл...
 applet-settings-icon-files = Зображення
+applet-settings-icon-title = Обрати зображення
 
 components = Складові
 
@@ -1633,6 +1634,9 @@ settings-backup-error =
 
 ## WMDE: файл теми на сторінці «Вигляд»
 
+theme-file =
+    .export-title = Експортувати тему
+    .import-title = Обрати файл теми
 theme-import-failed = Тему не імпортовано
     .not-a-theme = Файл не є темою, пошкоджений або має непідтримуваний формат.
     .too-large = Тема завелика.

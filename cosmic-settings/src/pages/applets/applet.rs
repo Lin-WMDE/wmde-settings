@@ -169,6 +169,7 @@ impl Page {
                 return cosmic::task::future(async move {
                     let chosen = cosmic::dialog::file_chooser::open::Dialog::new()
                         .modal(true)
+                        .title(fl!("applet-settings-icon-title"))
                         .filter(filter)
                         .open_file()
                         .await;
