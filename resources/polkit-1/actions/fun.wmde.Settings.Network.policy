@@ -15,8 +15,8 @@
   <action id="fun.wmde.Settings.Network">
     <description>Let QEMU virtual machines use a network bridge</description>
     <description xml:lang="uk">Дозвіл віртуальним машинам QEMU на мережевий міст</description>
-    <message>Authentication is required to let QEMU virtual machines use a network bridge</message>
-    <message xml:lang="uk">Щоб дозволити віртуальним машинам QEMU мережевий міст, потрібна автентифікація</message>
+    <message>Authentication is required to change which network bridges QEMU virtual machines may use</message>
+    <message xml:lang="uk">Щоб змінити доступ віртуальних машин QEMU до мережевих мостів, потрібна автентифікація</message>
     <icon_name>network-wired</icon_name>
     <defaults>
       <allow_any>no</allow_any>
