@@ -50,6 +50,9 @@ const VIDEO_MIMES: [&str; 5] = [
     "application/vnd.rn-realmedia",
     "application/x-matroska",
 ];
+// The MIME database spells these with capitals. `Mime` keeps types in lower case, while GIO and
+// xdg-mime look them up as spelled.
+const CASED_MIMES: [&str; 2] = ["audio/AMR", "audio/AMR-WB"];
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, PartialOrd, Ord)]
 pub enum Category {
@@ -298,7 +301,7 @@ impl Page {
                             config_update_handle.abort();
                         }
 
-                        let mut buffer = local_list.to_string();
+                        let mut buffer = with_cased_mimes(&local_list.to_string());
                         buffer.push('\n');
 
                         if let Ok(mut local_file) =
@@ -459,6 +462,22 @@ fn text_editor_mimes(assocs: &mime_apps::Associations) -> Vec<String> {
         }
     }
     mimes
+}
+
+/// WMDE: the list with the lines of [`CASED_MIMES`] repeated under the spelling of the MIME
+/// database.
+fn with_cased_mimes(list: &str) -> String {
+    let mut lines = Vec::new();
+    for line in list.lines() {
+        lines.push(line.to_owned());
+        if let Some((mime, apps)) = line.split_once('=')
+            && let Some(cased) = CASED_MIMES.iter().find(|m| m.eq_ignore_ascii_case(mime))
+            && *cased != mime
+        {
+            lines.push(format!("{cased}={apps}"));
+        }
+    }
+    lines.join("\n")
 }
 
 fn load_defaults(
@@ -648,5 +667,29 @@ mod tests {
                 "text/x-python"
             ]
         );
+    }
+
+    #[test]
+    fn types_with_capitals_are_written_both_ways() {
+        let mut list = mime_apps::List::default();
+        for mime in ["audio/AMR", "audio/amr-wb", "audio/flac"] {
+            list.set_default_app(mime.parse().unwrap(), "player.desktop".into());
+        }
+
+        let written = with_cased_mimes(&list.to_string());
+        assert_eq!(
+            written,
+            "[Default Applications]\n\
+             audio/amr=player.desktop\n\
+             audio/AMR=player.desktop\n\
+             audio/amr-wb=player.desktop\n\
+             audio/AMR-WB=player.desktop\n\
+             audio/flac=player.desktop"
+        );
+
+        // Read back, the two spellings are one type again.
+        let mut read = mime_apps::List::default();
+        read.load_from(&written);
+        assert_eq!(with_cased_mimes(&read.to_string()), written);
     }
 }
