@@ -1688,7 +1688,16 @@ impl NavGroup {
 /// WMDE: what the search looks for: the phrase as it is typed, in any case. Upstream takes it for
 /// a regular expression and skips its spaces, so two words never match.
 fn search_expression(phrase: &str) -> Result<regex::Regex, regex::Error> {
-    let words: Vec<String> = phrase.split_whitespace().map(regex::escape).collect();
+    // The translation has signs that keyboards do not type: the non-breaking hyphen of "Wi-Fi", the
+    // Ukrainian apostrophe.
+    let words: Vec<String> = phrase
+        .split_whitespace()
+        .map(|word| {
+            regex::escape(word)
+                .replace(r"\-", "[-\u{2011}]")
+                .replace(['\'', '\u{2019}', '\u{02bc}'], "['\u{2019}\u{02bc}]")
+        })
+        .collect();
 
     regex::RegexBuilder::new(&words.join(r"\s+"))
         .case_insensitive(true)
@@ -1747,6 +1756,9 @@ mod tests {
         assert!(finds("(", "QEMU virtual machines (QVirt)"));
         assert!(!finds("n.ght", "Night light"));
         assert!(!finds("zzz", "Night light"));
+        assert!(finds("Wi-Fi", "Мережа та Wi\u{2011}Fi"));
+        assert!(finds("Wi-Fi", "Wi-Fi"));
+        assert!(finds("пам'ять", "Пам\u{02bc}ять"));
         assert!(finds(&"Щось довге ".repeat(50), &"щось довге ".repeat(50)));
     }
 }
