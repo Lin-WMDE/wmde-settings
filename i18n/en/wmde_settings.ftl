@@ -1764,7 +1764,6 @@ settings-backup-remove = Remove the snapshot?
     .failed = The snapshot is not removed
 settings-backup-applied = The settings are replaced
     .body = The Settings window will open again.
-    .defaults = Some settings went back to their defaults. All applications see that after you log in again.
     .failed = The settings are not replaced
 settings-backup-note =
     .unreadable = Not readable, skipped: { $key }

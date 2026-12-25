@@ -30,9 +30,6 @@ const ATTEMPTS: usize = 3;
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     pub notes: Vec<Note>,
-    /// Settings went back to their defaults, which some running programs notice only when they
-    /// start.
-    pub defaults: bool,
 }
 
 /// Puts the settings of a file in place of the current ones, except for the refused commands.
@@ -165,8 +162,6 @@ pub fn lock(dirs: &Dirs) -> Result<File, Error> {
 
 /// What replacing the settings did beside that.
 struct Applied {
-    /// Some settings became defaults.
-    defaults: bool,
     /// What is here now, could not go into the snapshot, and so stayed.
     untouched: Vec<Key>,
 }
@@ -177,10 +172,7 @@ impl Applied {
             id: key.id,
             key: key.key,
         }));
-        Report {
-            notes,
-            defaults: self.defaults,
-        }
+        Report { notes }
     }
 }
 
@@ -246,14 +238,11 @@ impl Ready {
         };
         let marker = snapshots::dir(dirs).join(MARKER);
         match replace(dirs, &self.entries, &untouched) {
-            Ok(defaults) => {
+            Ok(()) => {
                 fs::remove_file(&marker).map_err(at(&marker))?;
                 let spared: Vec<&Path> = source.into_iter().chain([snapshot.as_path()]).collect();
                 snapshots::prune(dirs, &spared);
-                Ok(Applied {
-                    defaults,
-                    untouched,
-                })
+                Ok(Applied { untouched })
             }
             Err(why) => {
                 tracing::error!(%why, "the import failed, going back");
@@ -294,9 +283,8 @@ fn undo(dirs: &Dirs, snapshot: &Archive) -> Result<(), Error> {
 
 /// Makes the settings of the user these and no others. New values go first, so that a program
 /// reading in between sees one of the two and not a default. Keys archives do not hold stay, and
-/// so do the `untouched`: no snapshot has them, so they could not come back. Returns whether some
-/// settings became defaults.
-fn replace(dirs: &Dirs, entries: &[Entry], untouched: &[Key]) -> Result<bool, Error> {
+/// so do the `untouched`: no snapshot has them, so they could not come back.
+fn replace(dirs: &Dirs, entries: &[Entry], untouched: &[Key]) -> Result<(), Error> {
     let there: BTreeMap<Key, PathBuf> = keys::list(&dirs.keys())?.into_iter().collect();
     let mut kept: BTreeSet<&Key> = untouched.iter().collect();
     for entry in entries {
@@ -314,12 +302,10 @@ fn replace(dirs: &Dirs, entries: &[Entry], untouched: &[Key]) -> Result<bool, Er
             keys::write(dirs, entry)?;
         }
     }
-    let mut defaults = false;
     for (key, path) in &there {
         if !kept.contains(key) {
             fs::remove_file(path).map_err(at(path))?;
-            defaults = true;
         }
     }
-    Ok(defaults)
+    Ok(())
 }

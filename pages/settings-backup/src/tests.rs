@@ -266,13 +266,12 @@ fn settings_come_back_as_they_were() {
     pc.set("fun.wmde.Comp/v1/autotile", "true");
     let report = pc.import(&file).unwrap();
     assert_eq!(report.notes, []);
-    // `autotile` was not in the file.
-    assert!(report.defaults);
+    // `autotile` was not in the file and is gone.
     assert_eq!(pc.settings(), before);
     assert!(pc.is_tidy());
 
-    // Nothing changes the second time, and nothing goes back to a default.
-    assert!(!pc.import(&file).unwrap().defaults);
+    // Nothing changes the second time.
+    pc.import(&file).unwrap();
     assert_eq!(pc.settings(), before);
 }
 

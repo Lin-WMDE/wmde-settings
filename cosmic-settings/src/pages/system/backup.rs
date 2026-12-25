@@ -309,14 +309,10 @@ impl Page {
                 self.busy = false;
                 match outcome {
                     Ok(report) => {
-                        let mut details: Vec<String> = report.notes.iter().map(note).collect();
-                        if report.defaults {
-                            details.push(fl!("settings-backup-applied", "defaults"));
-                        }
                         self.dialog = Some(Dialog::Told {
                             title: fl!("settings-backup-applied"),
                             body: fl!("settings-backup-applied", "body"),
-                            details,
+                            details: report.notes.iter().map(note).collect(),
                             failed: false,
                             replaced: true,
                         });
