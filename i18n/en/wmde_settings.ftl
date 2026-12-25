@@ -1239,6 +1239,7 @@ components = Components
 
 more-options = More options
 search-settings = Search settings
+search-none = Nothing found
 applet-settings = Applet settings
 mute = Mute
 unmute = Unmute

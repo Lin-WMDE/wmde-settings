@@ -1080,6 +1080,7 @@ components = Складові
 
 more-options = Більше дій
 search-settings = Пошук у налаштуваннях
+search-none = Нічого не знайдено
 applet-settings = Налаштування віджета
 mute = Вимкнути звук
 unmute = Увімкнути звук

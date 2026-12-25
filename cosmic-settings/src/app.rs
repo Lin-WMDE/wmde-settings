@@ -1472,22 +1472,18 @@ impl SettingsApp {
 
     fn search_changed(&mut self, phrase: String) -> Task<crate::Message> {
         // If the text was cleared, clear the search results too.
-        if phrase.is_empty() {
+        if phrase.trim().is_empty() {
             self.search_clear();
             return Task::none();
         }
 
         let mut tasks = Vec::new();
 
-        // Create a case-insensitive regular expression for the search function.
-        let search_expression = regex::RegexBuilder::new(&phrase)
-            .case_insensitive(true)
-            .unicode(true)
-            .ignore_whitespace(true)
-            .size_limit(16 * 1024)
-            .build();
+        // WMDE: a phrase without matches shows none. The pages it was narrowed down from stay loaded:
+        // the next letter may match what they are still collecting.
+        self.search_selections.clear();
 
-        if let Ok(expression) = search_expression {
+        if let Ok(expression) = search_expression(&phrase) {
             // With the new search expression, generate new search results.
             let results: Vec<_> = self.pages.search(&expression).collect();
 
@@ -1578,6 +1574,11 @@ impl SettingsApp {
 
                 sections.push(section.into());
             }
+        }
+
+        // WMDE: an empty page would look like one that failed to load.
+        if sections.is_empty() {
+            sections.push(cosmic::widget::text::body(crate::fl!("search-none")).into());
         }
 
         self.page_container(settings::view_column(sections))
@@ -1684,6 +1685,17 @@ impl NavGroup {
     }
 }
 
+/// WMDE: what the search looks for: the phrase as it is typed, in any case. Upstream takes it for
+/// a regular expression and skips its spaces, so two words never match.
+fn search_expression(phrase: &str) -> Result<regex::Regex, regex::Error> {
+    let words: Vec<String> = phrase.split_whitespace().map(regex::escape).collect();
+
+    regex::RegexBuilder::new(&words.join(r"\s+"))
+        .case_insensitive(true)
+        .unicode(true)
+        .build()
+}
+
 /// WMDE: the full-colour icon of a navigation entry. The pages name symbolic icons for
 /// their own headers and search results; the list draws the colour art of the icon theme,
 /// as the Files sidebar does, and falls back to the page's symbolic icon in a theme that
@@ -1718,4 +1730,23 @@ fn nav_icon(page_id: &str, symbolic: &str) -> icon::Handle {
             symbolic.to_owned().into(),
         ])))
         .handle()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::search_expression;
+
+    #[test]
+    fn a_phrase_is_searched_as_typed() {
+        let finds = |phrase: &str, text: &str| search_expression(phrase).unwrap().is_match(text);
+
+        assert!(finds("нічне СВІТЛО", "Нічне світло"));
+        assert!(finds(" night  light ", "Night light"));
+        assert!(!finds("nightlight", "Night light"));
+        assert!(finds("(QVirt)", "QEMU virtual machines (QVirt)"));
+        assert!(finds("(", "QEMU virtual machines (QVirt)"));
+        assert!(!finds("n.ght", "Night light"));
+        assert!(!finds("zzz", "Night light"));
+        assert!(finds(&"Щось довге ".repeat(50), &"щось довге ".repeat(50)));
+    }
 }
