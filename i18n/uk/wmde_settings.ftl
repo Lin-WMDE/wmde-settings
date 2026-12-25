@@ -391,7 +391,7 @@ migrate-workspace =
     }
 navigate = Перейти
 replace = Замінити
-shortcut-name = Назва скорочення
+shortcut-name = Назва сполучення
 system-controls = Керування системою
 terminate = Зупинити
 toggle-stacking = Перемкнути групування вікон
@@ -510,7 +510,7 @@ window-tiling = Укладання вікон
     .toggle-floating = Перемкнути плавучість вікон
     .toggle-orientation = Перемкнути орієнтацію
 replace-shortcut-dialog = Замінити сполучення?
-    .desc = { $shortcut } вже використовується для { $name }. Якщо замінити його, { $name } буде вимкнено.
+    .desc = { $shortcut } вже використовується для «{ $name }». Якщо замінити його, «{ $name }» буде вимкнено.
 
 ## Input: Mouse
 
