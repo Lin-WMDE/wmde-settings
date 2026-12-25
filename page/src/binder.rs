@@ -231,12 +231,15 @@ impl<Message: Clone + 'static> Binder<Message> {
         rule: &'a Regex,
     ) -> impl Iterator<Item = (crate::Entity, section::Entity)> + 'a {
         self.content.iter().flat_map(move |(page, sections)| {
+            let named = self.is_named(page, rule);
+
             sections
                 .iter()
                 .filter(move |&id| {
                     let section = &self.sections[*id];
                     // WMDE: then the runtime text, which needs the page model.
-                    section.search_matches(rule)
+                    (named && !section.search_ignore)
+                        || section.search_matches(rule)
                         || self
                             .page
                             .get(page)
@@ -244,6 +247,21 @@ impl<Message: Clone + 'static> Binder<Message> {
                 })
                 .map(move |&id| (page, id))
         })
+    }
+
+    /// WMDE: whether the title of the page matches the search. A group has nothing of its own to
+    /// show, so its title stands for the pages in it.
+    fn is_named(&self, page: crate::Entity, rule: &Regex) -> bool {
+        let Some(info) = self.info.get(page) else {
+            return false;
+        };
+
+        let group = info
+            .parent
+            .filter(|&parent| self.content(parent).is_none_or(<[_]>::is_empty))
+            .and_then(|parent| self.info.get(parent));
+
+        rule.is_match(&info.title) || group.is_some_and(|group| rule.is_match(&group.title))
     }
 
     /// Returns the sub-pages of a page, if it has any.
@@ -286,5 +304,64 @@ pub trait AutoBind<Message: Clone + 'static>: Page<Message> + Default + 'static 
     #[inline]
     fn sub_pages(page: crate::Insert<Message>) -> crate::Insert<Message> {
         page
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A page titled after its id, with a section for each of the titles.
+    struct Titled(&'static str, &'static [&'static str]);
+
+    impl Page<()> for Titled {
+        fn info(&self) -> Info {
+            Info::new(self.0, "").title(self.0)
+        }
+
+        fn content(&self, sections: &mut SlotMap<section::Entity, Section<()>>) -> Option<Content> {
+            (!self.1.is_empty()).then(|| {
+                self.1
+                    .iter()
+                    .map(|&title| {
+                        let section = Section::default().title(title);
+                        sections.insert(if title == "Button" {
+                            section.search_ignore()
+                        } else {
+                            section
+                        })
+                    })
+                    .collect()
+            })
+        }
+    }
+
+    fn found(pages: &Binder<()>, phrase: &str) -> Vec<String> {
+        pages
+            .search(&Regex::new(phrase).unwrap())
+            .map(|(page, section)| {
+                format!(
+                    "{}/{}",
+                    pages.info[page].title, pages.sections[section].title
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_page_is_found_by_its_title_and_the_title_of_its_group() {
+        let mut pages = Binder::default();
+        let group = pages.register_page(Titled("Input devices", &[]));
+        let mouse = pages.register_page(Titled("Mouse", &["Speed", "Scrolling", "Button"]));
+        let pointer = pages.register_page(Titled("Pointer", &["Size"]));
+        pages.info[mouse].parent = Some(group);
+        pages.info[pointer].parent = Some(mouse);
+
+        assert_eq!(found(&pages, "Mouse"), ["Mouse/Speed", "Mouse/Scrolling"]);
+        assert_eq!(found(&pages, "Input"), ["Mouse/Speed", "Mouse/Scrolling"]);
+        assert_eq!(found(&pages, "Speed"), ["Mouse/Speed"]);
+        assert_eq!(found(&pages, "Pointer"), ["Pointer/Size"]);
+        assert!(found(&pages, "Button").is_empty());
+        assert!(found(&pages, "Printer").is_empty());
     }
 }
